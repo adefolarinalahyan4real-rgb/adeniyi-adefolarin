@@ -1,0 +1,206 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated player profile storing display preferences and private email isolated strictly to the owning user.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID matching the document ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Verified Google account email (strictly owner-readable PII).",
+          "minLength": 3,
+          "maxLength": 254
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Sanitized racer display name shown above cars and in lobbies.",
+          "minLength": 2,
+          "maxLength": 16,
+          "pattern": "^[a-zA-Z0-9 _\\-.]+$"
+        },
+        "avatarId": {
+          "type": "string",
+          "description": "Selected racing badge avatar preset ID.",
+          "minLength": 1,
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "avatarColor": {
+          "type": "string",
+          "description": "Selected profile hex color.",
+          "minLength": 7,
+          "maxLength": 7,
+          "pattern": "^#[0-9A-Fa-f]{6}$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set on creation (immutable)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp updated on profile changes."
+        }
+      },
+      "required": [
+        "userId",
+        "email",
+        "displayName",
+        "avatarId",
+        "avatarColor",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PlayerProgress": {
+      "title": "PlayerProgress",
+      "description": "Owner-only cloud save document storing game progression, owned cars, upgrades, skins, records, stats, and settings.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID owning this progress record.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "version": {
+          "type": "integer",
+          "description": "Save schema version number."
+        },
+        "coins": {
+          "type": "integer",
+          "description": "Current player coin balance."
+        },
+        "selectedCarId": {
+          "type": "string",
+          "description": "Currently equipped vehicle identifier.",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "unlockedWorld": {
+          "type": "integer",
+          "description": "Highest unlocked career world (1..10)."
+        },
+        "activeNitroPack": {
+          "type": "integer",
+          "description": "Consumable full nitro start packs owned."
+        },
+        "activeShieldPack": {
+          "type": "integer",
+          "description": "Consumable starting shield packs owned."
+        },
+        "purchasedCars": {
+          "type": "array",
+          "description": "Bounded list of owned car IDs (max 20)."
+        },
+        "unlockedSkins": {
+          "type": "array",
+          "description": "Bounded list of unlocked body skin IDs (max 10)."
+        },
+        "trophies": {
+          "type": "array",
+          "description": "Bounded list of earned trophy names (max 60)."
+        },
+        "completedLevels": {
+          "type": "array",
+          "description": "Bounded list of completed career level IDs (max 60)."
+        },
+        "achievementsClaimed": {
+          "type": "array",
+          "description": "Bounded list of claimed achievement IDs (max 40)."
+        },
+        "carColors": {
+          "type": "object",
+          "description": "Map of carId to hex paint color (max 20 keys)."
+        },
+        "carSkins": {
+          "type": "object",
+          "description": "Map of carId to skinId (max 20 keys)."
+        },
+        "carUpgrades": {
+          "type": "object",
+          "description": "Map of carId to upgrade levels map (max 20 keys)."
+        },
+        "levelBestStars": {
+          "type": "object",
+          "description": "Map of levelId to best star count (max 60 keys)."
+        },
+        "bestTimesMs": {
+          "type": "object",
+          "description": "Map of trackId to best race time in ms (max 20 keys)."
+        },
+        "stats": {
+          "type": "object",
+          "description": "Player career and racing statistics map."
+        },
+        "dailyReward": {
+          "type": "object",
+          "description": "Daily reward last claim date and streak."
+        },
+        "settings": {
+          "type": "object",
+          "description": "Audio and touch control preferences."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set on creation (immutable)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp updated on save."
+        }
+      },
+      "required": [
+        "userId",
+        "version",
+        "coins",
+        "selectedCarId",
+        "unlockedWorld",
+        "activeNitroPack",
+        "activeShieldPack",
+        "purchasedCars",
+        "unlockedSkins",
+        "trophies",
+        "completedLevels",
+        "achievementsClaimed",
+        "carColors",
+        "carSkins",
+        "carUpgrades",
+        "levelBestStars",
+        "bestTimesMs",
+        "stats",
+        "dailyReward",
+        "settings",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": {
+        "$ref": "#/entities/UserProfile"
+      },
+      "description": "Private owner-only user profile document with Google account email and racer badge preferences."
+    },
+    "/users/{userId}/progress/{progressId}": {
+      "schema": {
+        "$ref": "#/entities/PlayerProgress"
+      },
+      "description": "Private owner-only cloud save document keyed as 'main', guarded by the parent UserProfile document."
+    }
+  }
+}

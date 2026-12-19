@@ -32,6 +32,14 @@ import {
 } from './game/multiplayer/socketClient';
 import { PhaserCanvas, type RaceSceneApi } from './game/phaser/PhaserCanvas';
 import {
+  ensureUserProfileInCloud,
+  getProgressFingerprint,
+  loadCloudProgress,
+  saveCloudProgress,
+  updateCloudProfile,
+} from './firebase/cloudSave';
+import { useFirebaseAuth } from './firebase/FirebaseProvider';
+import {
   CarSkinId,
   CarUpgrades,
   GameSettings,
@@ -115,6 +123,15 @@ export default function App() {
     typeof window !== 'undefined' ? window.innerWidth < 768 || 'ontouchstart' in window : false
   );
 
+  const {
+    user: googleUser,
+    authReady,
+    authBusy,
+    authError,
+    signInGoogle,
+    signOutGoogle,
+  } = useFirebaseAuth();
+
   const sceneApiRef = useRef<RaceSceneApi | null>(null);
   const latestHudRef = useRef<HudTelemetry>(INITIAL_HUD);
   const saveRef = useRef<SaveData>(save);
@@ -126,8 +143,99 @@ export default function App() {
   const activeRoomRef = useRef<RoomStateView | null>(activeRoom);
   activeRoomRef.current = activeRoom;
   const lastRewardedRoomRaceRef = useRef<string | null>(null);
+  const cloudHydratedUidRef = useRef<string | null>(null);
+  const cloudProgressExistsRef = useRef<boolean>(false);
+  const lastSavedFingerprintRef = useRef<string>('');
 
   const clientProfile = useMemo(() => buildClientProfile(save), [save]);
+
+  // Automatic Google session restore + cloud profile/progress hydration
+  useEffect(() => {
+    if (!authReady) return;
+    if (!googleUser) {
+      cloudHydratedUidRef.current = null;
+      cloudProgressExistsRef.current = false;
+      return;
+    }
+    if (cloudHydratedUidRef.current === googleUser.uid) return;
+    cloudHydratedUidRef.current = googleUser.uid;
+
+    let cancelled = false;
+    void (async () => {
+      try {
+        const localSnapshot = saveRef.current;
+        const { profile } = await ensureUserProfileInCloud(googleUser, localSnapshot);
+        const remoteProgress = await loadCloudProgress(googleUser.uid);
+        if (cancelled) return;
+
+        cloudProgressExistsRef.current = remoteProgress !== null;
+
+        setSave((prev) => {
+          const merged: SaveData = {
+            ...prev,
+            ...(remoteProgress ?? {}),
+            stats: remoteProgress?.stats ? { ...prev.stats, ...remoteProgress.stats } : prev.stats,
+            dailyReward: remoteProgress?.dailyReward ?? prev.dailyReward,
+            settings: remoteProgress?.settings ? { ...prev.settings, ...remoteProgress.settings } : prev.settings,
+            profile: {
+              playerId: googleUser.uid,
+              displayName: profile.displayName,
+              hasChosenName: true,
+              avatarId: profile.avatarId,
+              avatarColor: profile.avatarColor,
+            },
+          };
+          lastSavedFingerprintRef.current = getProgressFingerprint(merged);
+          persistSaveData(merged);
+          return merged;
+        });
+
+        setActiveModal((prev) => (prev === 'profile' && !localSnapshot.profile.hasChosenName ? null : prev));
+
+        if (!remoteProgress) {
+          const initialToSave = {
+            ...localSnapshot,
+            profile: {
+              playerId: googleUser.uid,
+              displayName: profile.displayName,
+              hasChosenName: true,
+              avatarId: profile.avatarId,
+              avatarColor: profile.avatarColor,
+            },
+          };
+          await saveCloudProgress(googleUser.uid, initialToSave, false);
+          cloudProgressExistsRef.current = true;
+          lastSavedFingerprintRef.current = getProgressFingerprint(initialToSave);
+        }
+      } catch (err) {
+        console.error('Cloud profile sync failed:', err);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [authReady, googleUser]);
+
+  // Debounced cloud progress save when signed in (skips no-op writes)
+  useEffect(() => {
+    if (!authReady || !googleUser || cloudHydratedUidRef.current !== googleUser.uid) return;
+    const fp = getProgressFingerprint(save);
+    if (fp === lastSavedFingerprintRef.current) return;
+
+    const timer = window.setTimeout(() => {
+      void saveCloudProgress(googleUser.uid, saveRef.current, cloudProgressExistsRef.current)
+        .then(() => {
+          cloudProgressExistsRef.current = true;
+          lastSavedFingerprintRef.current = fp;
+        })
+        .catch((err) => {
+          console.error('Cloud progress save failed:', err);
+        });
+    }, 1500);
+
+    return () => window.clearTimeout(timer);
+  }, [authReady, googleUser, save]);
 
   const updateSave = useCallback((updater: (prev: SaveData) => SaveData) => {
     setSave((prev) => {
@@ -563,6 +671,12 @@ export default function App() {
           save={save}
           dailyAvailable={dailyAvailable}
           connectionStatus={connectionStatus}
+          googleUserEmail={googleUser?.email ?? null}
+          authBusy={authBusy}
+          onGoogleSignIn={() => {
+            soundEngine.playUiClick();
+            void signInGoogle();
+          }}
           onPlayOnline={handleOpenOnline}
           onPlayNow={handlePlayNow}
           onOpenModal={(m) => {
@@ -705,6 +819,17 @@ export default function App() {
         <ProfileModal
           save={save}
           isFirstVisit={!save.profile.hasChosenName}
+          googleUserEmail={googleUser?.email ?? null}
+          authBusy={authBusy}
+          authError={authError}
+          onGoogleSignIn={() => {
+            soundEngine.playUiClick();
+            void signInGoogle();
+          }}
+          onGoogleSignOut={() => {
+            soundEngine.playUiClick();
+            void signOutGoogle();
+          }}
           onClose={() => setActiveModal(null)}
           onSaveProfile={({ displayName, avatarId, avatarColor }) => {
             soundEngine.playUiClick();
@@ -718,6 +843,11 @@ export default function App() {
                 hasChosenName: true,
               },
             }));
+            if (googleUser) {
+              void updateCloudProfile(googleUser, { displayName, avatarId, avatarColor }).catch(
+                (err) => console.error('Cloud profile update failed:', err)
+              );
+            }
             setActiveModal(null);
           }}
         />
