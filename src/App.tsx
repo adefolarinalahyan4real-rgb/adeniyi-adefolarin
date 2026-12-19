@@ -49,13 +49,14 @@ import {
   RaceResult,
   SaveData,
 } from './game/types';
-import type {
-  ClientCarSyncPayload,
-  LeaderboardEntry,
-  MultiplayerRaceResultView,
-  PublicRoomSummary,
-  RoomSettings,
-  RoomStateView,
+import {
+  type ClientCarSyncPayload,
+  getOrCreateTabPlayerId,
+  type LeaderboardEntry,
+  type MultiplayerRaceResultView,
+  type PublicRoomSummary,
+  type RoomSettings,
+  type RoomStateView,
 } from './shared/multiplayer';
 
 const INITIAL_HUD: HudTelemetry = {
@@ -81,10 +82,10 @@ function getTodayDateString(): string {
   return new Date().toISOString().slice(0, 10);
 }
 
-function buildClientProfile(save: SaveData): ClientProfilePayload {
+function buildClientProfile(save: SaveData, mpPlayerId: string): ClientProfilePayload {
   const car = getCarById(save.selectedCarId);
   return {
-    playerId: save.profile.playerId,
+    playerId: mpPlayerId,
     displayName: save.profile.displayName,
     avatarId: save.profile.avatarId,
     avatarColor: save.profile.avatarColor,
@@ -111,8 +112,10 @@ export default function App() {
   const [activeConfig, setActiveConfig] = useState<RaceConfig | null>(null);
   const [raceResult, setRaceResult] = useState<RaceResult | null>(null);
 
-  // Real Online Multiplayer State
+  // Real Online Multiplayer State (per-tab seat ID avoids collisions across tabs/shared accounts)
+  const [mpPlayerId] = useState<string>(() => getOrCreateTabPlayerId());
   const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>('disconnected');
+  const [connectionError, setConnectionError] = useState<string | null>(null);
   const [publicRooms, setPublicRooms] = useState<PublicRoomSummary[]>([]);
   const [activeRoom, setActiveRoom] = useState<RoomStateView | null>(null);
   const [mpResults, setMpResults] = useState<MultiplayerRaceResultView | null>(null);
@@ -147,7 +150,7 @@ export default function App() {
   const cloudProgressExistsRef = useRef<boolean>(false);
   const lastSavedFingerprintRef = useRef<string>('');
 
-  const clientProfile = useMemo(() => buildClientProfile(save), [save]);
+  const clientProfile = useMemo(() => buildClientProfile(save, mpPlayerId), [save, mpPlayerId]);
 
   // Automatic Google session restore + cloud profile/progress hydration
   useEffect(() => {
@@ -275,6 +278,9 @@ export default function App() {
       onStatusChange: (status) => {
         setConnectionStatus(status);
       },
+      onErrorChange: (err) => {
+        setConnectionError(err);
+      },
       onPublicRooms: (rooms) => {
         setPublicRooms(rooms);
       },
@@ -313,7 +319,7 @@ export default function App() {
         setActiveConfig(cfg);
         setHud(INITIAL_HUD);
         setGameState('playing');
-        sceneApiRef.current?.startMultiplayerRace(room, currentSave.profile.playerId, currentSave, offsetMs);
+        sceneApiRef.current?.startMultiplayerRace(room, mpPlayerId, currentSave, offsetMs);
       },
       onRaceSnapshot: (snapshot) => {
         if (gameStateRef.current === 'playing' || gameStateRef.current === 'paused') {
@@ -332,7 +338,7 @@ export default function App() {
         const rewardKey = `${results.roomCode}:${results.finishedAt}`;
         if (lastRewardedRoomRaceRef.current !== rewardKey) {
           lastRewardedRoomRaceRef.current = rewardKey;
-          const myId = saveRef.current.profile.playerId;
+          const myId = mpPlayerId;
           const myRow = results.standings.find((s) => s.playerId === myId);
           if (myRow && myRow.finished) {
             const won = results.winnerPlayerId === myId;
@@ -360,11 +366,11 @@ export default function App() {
     return () => {
       unsubscribe();
     };
-  }, [updateSave]);
+  }, [mpPlayerId, updateSave]);
 
   const ensureSocketConnected = useCallback(() => {
-    multiplayerClient.connect(buildClientProfile(saveRef.current));
-  }, []);
+    multiplayerClient.connect(buildClientProfile(saveRef.current, mpPlayerId));
+  }, [mpPlayerId]);
 
   const refreshLeaderboard = useCallback(async () => {
     ensureSocketConnected();
@@ -388,14 +394,33 @@ export default function App() {
     }
   }, [ensureSocketConnected]);
 
+  const refreshPublicRooms = useCallback(async () => {
+    const res = await multiplayerClient.fetchPublicRooms();
+    if (res.ok && res.data) {
+      setPublicRooms(res.data);
+      return;
+    }
+    try {
+      const httpRes = await fetch('/api/multiplayer/rooms');
+      if (httpRes.ok) {
+        const payload = (await httpRes.json()) as { rooms?: PublicRoomSummary[] } | PublicRoomSummary[];
+        const rooms = Array.isArray(payload) ? payload : (payload.rooms ?? []);
+        setPublicRooms(rooms);
+      }
+    } catch {
+      // Ignore transient network errors
+    }
+  }, []);
+
   const handleOpenOnline = useCallback(() => {
     soundEngine.playUiClick();
+    if (activeRoomRef.current && activeRoomRef.current.status === 'finished') {
+      setActiveRoom(null);
+    }
     ensureSocketConnected();
     setActiveModal('online');
-    void multiplayerClient.fetchPublicRooms().then((res) => {
-      if (res.ok && res.data) setPublicRooms(res.data);
-    });
-  }, [ensureSocketConnected]);
+    void refreshPublicRooms();
+  }, [ensureSocketConnected, refreshPublicRooms]);
 
   const startRace = useCallback(
     (config: RaceConfig) => {
@@ -573,10 +598,10 @@ export default function App() {
     soundEngine.playUiClick();
     await handleReturnToLobby();
     const room = activeRoomRef.current;
-    if (room && room.hostPlayerId !== saveRef.current.profile.playerId) {
+    if (room && room.hostPlayerId !== mpPlayerId) {
       void multiplayerClient.setReady(true);
     }
-  }, [handleReturnToLobby]);
+  }, [handleReturnToLobby, mpPlayerId]);
 
   const handleStartChampionship = (cupId: string) => {
     const cup = CHAMPIONSHIPS.find((c) => c.id === cupId);
@@ -747,7 +772,7 @@ export default function App() {
       {gameState === 'gameover' && mpResults && (
         <MultiplayerResultModal
           results={mpResults}
-          localPlayerId={save.profile.playerId}
+          localPlayerId={mpPlayerId}
           onPlayAgain={() => void handlePlayAgainOnline()}
           onReturnToLobby={() => void handleReturnToLobby()}
           onMainMenu={() => void handleReturnMainMenu()}
@@ -758,7 +783,7 @@ export default function App() {
       {gameState === 'title' && activeRoom && activeRoom.status === 'waiting' && activeModal === 'online' && (
         <WaitingRoomModal
           room={activeRoom}
-          localPlayerId={save.profile.playerId}
+          localPlayerId={mpPlayerId}
           onToggleReady={(ready) => multiplayerClient.setReady(ready)}
           onUpdateSettings={(settings) => multiplayerClient.updateRoomSettings(settings)}
           onStartRace={() => multiplayerClient.startRace()}
@@ -766,29 +791,26 @@ export default function App() {
             soundEngine.playUiClick();
             await multiplayerClient.leaveRoom();
             setActiveRoom(null);
-            void multiplayerClient.fetchPublicRooms().then((r) => {
-              if (r.ok && r.data) setPublicRooms(r.data);
-            });
+            void refreshPublicRooms();
           }}
         />
       )}
 
       {/* Online Lobby Modal (Create / Join / Quick Match / Public Rooms) */}
-      {gameState === 'title' && activeModal === 'online' && !activeRoom && (
+      {gameState === 'title' && activeModal === 'online' && (!activeRoom || activeRoom.status !== 'waiting') && (
         <OnlineLobbyModal
           save={save}
           connectionStatus={connectionStatus}
+          connectionError={connectionError}
           publicRooms={publicRooms}
           onClose={() => setActiveModal(null)}
           onEditProfile={() => setActiveModal('profile')}
           onRetryConnect={ensureSocketConnected}
           onRefreshRooms={() => {
-            void multiplayerClient.fetchPublicRooms().then((r) => {
-              if (r.ok && r.data) setPublicRooms(r.data);
-            });
+            void refreshPublicRooms();
           }}
           onCreateRoom={async (settings: Partial<RoomSettings>) => {
-            const res = await multiplayerClient.createRoom(buildClientProfile(saveRef.current), settings);
+            const res = await multiplayerClient.createRoom(buildClientProfile(saveRef.current, mpPlayerId), settings);
             if (res.ok && res.data) {
               setActiveRoom(res.data);
               return { ok: true };
@@ -796,7 +818,7 @@ export default function App() {
             return { ok: false, error: res.error };
           }}
           onJoinRoom={async (code: string) => {
-            const res = await multiplayerClient.joinRoom(buildClientProfile(saveRef.current), code);
+            const res = await multiplayerClient.joinRoom(buildClientProfile(saveRef.current, mpPlayerId), code);
             if (res.ok && res.data) {
               setActiveRoom(res.data.room);
               return { ok: true };
@@ -804,7 +826,7 @@ export default function App() {
             return { ok: false, error: res.error };
           }}
           onQuickMatch={async () => {
-            const res = await multiplayerClient.quickMatch(buildClientProfile(saveRef.current));
+            const res = await multiplayerClient.quickMatch(buildClientProfile(saveRef.current, mpPlayerId));
             if (res.ok && res.data) {
               setActiveRoom(res.data.room);
               return { ok: true };
@@ -857,7 +879,7 @@ export default function App() {
       {activeModal === 'leaderboard' && (
         <LeaderboardModal
           entries={leaderboard}
-          localPlayerId={save.profile.playerId}
+          localPlayerId={mpPlayerId}
           connectionStatus={connectionStatus}
           loading={leaderboardLoading}
           onRefresh={() => void refreshLeaderboard()}

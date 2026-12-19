@@ -104,7 +104,11 @@ export function sanitizeAvatarId(raw: unknown): string {
 
 export function sanitizeRoomCode(raw: unknown): string {
   if (typeof raw !== 'string') return '';
-  return raw.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
+  return raw
+    .toUpperCase()
+    .replace(/\b(ROOM|CODE)\b/g, ' ')
+    .replace(/[^A-Z0-9]/g, '')
+    .slice(0, 6);
 }
 
 export function generateGuestPlayerId(): string {
@@ -114,10 +118,35 @@ export function generateGuestPlayerId(): string {
   return `usr_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
 }
 
+const TAB_MP_ID_KEY = 'usr_tab_mp_player_id_v1';
+
+/**
+ * Generates a multiplayer seat ID persisted per browser tab via sessionStorage.
+ * - Reloading the same tab preserves the ID so reconnection restores the seat.
+ * - Opening a second tab (even with the same browser or Google account) gets a
+ *   distinct seat ID so both players can create, join, and race each other.
+ */
+export function getOrCreateTabPlayerId(): string {
+  try {
+    if (typeof sessionStorage !== 'undefined') {
+      const existing = sessionStorage.getItem(TAB_MP_ID_KEY);
+      if (existing && sanitizePlayerId(existing)) {
+        return existing;
+      }
+      const fresh = generateGuestPlayerId();
+      sessionStorage.setItem(TAB_MP_ID_KEY, fresh);
+      return fresh;
+    }
+  } catch {
+    // Fallback if sessionStorage is unavailable in restricted contexts
+  }
+  return generateGuestPlayerId();
+}
+
 export function sanitizePlayerId(raw: unknown): string | null {
   if (typeof raw !== 'string') return null;
   const cleaned = raw.trim();
-  if (/^[a-zA-Z0-9_-]{6,48}$/.test(cleaned)) {
+  if (/^[a-zA-Z0-9_-]{6,128}$/.test(cleaned)) {
     return cleaned;
   }
   return null;

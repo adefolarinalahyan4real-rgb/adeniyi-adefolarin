@@ -5,7 +5,13 @@ import express from 'express';
 import { Server as SocketIOServer, type Socket } from 'socket.io';
 import { createServer as createViteServer } from 'vite';
 import { MultiplayerRoomManager } from './src/server/roomManager';
-import type { ClientCarSyncPayload, RoomSettings, SocketResponse } from './src/shared/multiplayer';
+import type {
+  ClientCarSyncPayload,
+  MultiplayerRaceResultView,
+  RoomSettings,
+  RoomStateView,
+  SocketResponse,
+} from './src/shared/multiplayer';
 
 const PORT = Number(process.env.PORT ?? 3000);
 const isProduction = process.env.NODE_ENV === 'production';
@@ -31,31 +37,52 @@ async function bootstrap() {
     res.json({ entries: roomManager.getLeaderboard(50) });
   });
 
+  const isAllowedOrigin = (origin: string | undefined, requestHost?: string): boolean => {
+    if (!origin) return true;
+    try {
+      const parsed = new URL(origin);
+      const host = parsed.hostname.toLowerCase();
+      if (requestHost && parsed.host.toLowerCase() === requestHost.toLowerCase()) {
+        return true;
+      }
+      if (
+        host === 'localhost' ||
+        host === '127.0.0.1' ||
+        host.endsWith('.run.app') ||
+        host.endsWith('.googleusercontent.com') ||
+        host.endsWith('.google.com') ||
+        host.endsWith('.web.app') ||
+        host.endsWith('.firebaseapp.com')
+      ) {
+        return true;
+      }
+      if (process.env.APP_URL) {
+        const appHost = new URL(process.env.APP_URL).hostname.toLowerCase();
+        if (host === appHost) return true;
+      }
+    } catch {
+      return false;
+    }
+    return false;
+  };
+
   const httpServer = http.createServer(app);
   const io = new SocketIOServer(httpServer, {
     path: '/socket.io',
+    allowRequest: (req, callback) => {
+      const origin = req.headers.origin;
+      const host = req.headers['x-forwarded-host']
+        ? String(req.headers['x-forwarded-host']).split(',')[0].trim()
+        : req.headers.host;
+      const allowed = isAllowedOrigin(origin, host);
+      if (!allowed) {
+        console.warn(`Rejected Socket.IO request from origin="${origin}" host="${host}"`);
+      }
+      callback(null, allowed);
+    },
     cors: {
       origin: (origin, callback) => {
-        if (!origin) return callback(null, true);
-        try {
-          const parsed = new URL(origin);
-          const host = parsed.hostname.toLowerCase();
-          if (
-            host === 'localhost' ||
-            host === '127.0.0.1' ||
-            host.endsWith('.run.app') ||
-            host.endsWith('.googleusercontent.com')
-          ) {
-            return callback(null, true);
-          }
-          if (process.env.APP_URL) {
-            const appHost = new URL(process.env.APP_URL).hostname.toLowerCase();
-            if (host === appHost) return callback(null, true);
-          }
-        } catch {
-          return callback(null, false);
-        }
-        return callback(null, false);
+        callback(null, isAllowedOrigin(origin));
       },
       methods: ['GET', 'POST'],
     },
@@ -115,6 +142,21 @@ async function bootstrap() {
       reply(ack, { ok: true, data: roomManager.getLeaderboard(50) });
     });
 
+    const emitPreviousRoomUpdate = (prev?: {
+      roomCode: string;
+      room: RoomStateView | null;
+      results?: MultiplayerRaceResultView;
+    }) => {
+      if (!prev) return;
+      if (prev.room) {
+        io.to(prev.roomCode).emit('room:state', prev.room);
+      }
+      if (prev.results) {
+        io.to(prev.roomCode).emit('race:results', prev.results);
+        io.emit('leaderboard:updated', roomManager.getLeaderboard(50));
+      }
+    };
+
     socket.on(
       'room:create',
       (payload: { profile?: unknown; settings?: Partial<RoomSettings> }, ack?: unknown) => {
@@ -126,6 +168,7 @@ async function bootstrap() {
         if (prevRoomCode) socket.leave(prevRoomCode);
 
         const created = roomManager.createRoom(check.data, socket.id, payload?.settings ?? {});
+        emitPreviousRoomUpdate(created.previousRoom);
         socket.join(created.room.code);
         io.to(created.room.code).emit('room:state', created.room);
         broadcastPublicRooms();
@@ -148,6 +191,7 @@ async function bootstrap() {
         if (prevRoomCode && prevRoomCode !== res.room.code) {
           socket.leave(prevRoomCode);
         }
+        emitPreviousRoomUpdate(res.previousRoom);
         socket.join(res.room.code);
         io.to(res.room.code).emit('room:state', res.room);
         broadcastPublicRooms();
@@ -165,6 +209,7 @@ async function bootstrap() {
       if (prevRoomCode && prevRoomCode !== res.room.code) {
         socket.leave(prevRoomCode);
       }
+      emitPreviousRoomUpdate(res.previousRoom);
       socket.join(res.room.code);
       io.to(res.room.code).emit('room:state', res.room);
       broadcastPublicRooms();

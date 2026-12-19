@@ -22,6 +22,7 @@ import { AvatarBadge } from './AvatarBadge';
 interface OnlineLobbyModalProps {
   save: SaveData;
   connectionStatus: ConnectionStatus;
+  connectionError?: string | null;
   publicRooms: PublicRoomSummary[];
   onClose: () => void;
   onEditProfile: () => void;
@@ -35,6 +36,7 @@ interface OnlineLobbyModalProps {
 export function OnlineLobbyModal({
   save,
   connectionStatus,
+  connectionError = null,
   publicRooms,
   onClose,
   onEditProfile,
@@ -189,7 +191,7 @@ export function OnlineLobbyModal({
             <button
               type="button"
               data-testid="quick-match-button"
-              disabled={!isConnected || busyAction !== null}
+              disabled={busyAction !== null}
               onClick={() => void handleQuickMatch()}
               className="px-6 py-3 rounded-xl bg-gradient-to-r from-orange-500 to-yellow-400 hover:from-orange-400 hover:to-yellow-300 disabled:from-slate-700 disabled:to-slate-700 text-slate-950 disabled:text-slate-400 font-display font-bold text-base flex items-center gap-2 cursor-pointer disabled:cursor-not-allowed shadow-lg shadow-orange-500/20 whitespace-nowrap shrink-0 transition-colors"
             >
@@ -207,20 +209,22 @@ export function OnlineLobbyModal({
             </button>
           </div>
 
-          {errorMsg && (
+          {(errorMsg || (!isConnected && connectionError)) && (
             <div
               role="alert"
               className="px-4 py-2.5 rounded-xl bg-rose-950/75 border border-rose-500/50 text-rose-200 text-xs font-semibold flex items-center justify-between gap-3"
             >
-              <span>{errorMsg}</span>
-              <button
-                type="button"
-                onClick={() => setErrorMsg(null)}
-                className="text-rose-300 hover:text-white cursor-pointer"
-                aria-label="Dismiss error"
-              >
-                <X className="w-4 h-4" />
-              </button>
+              <span>{errorMsg ?? connectionError}</span>
+              {errorMsg && (
+                <button
+                  type="button"
+                  onClick={() => setErrorMsg(null)}
+                  className="text-rose-300 hover:text-white cursor-pointer"
+                  aria-label="Dismiss error"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              )}
             </div>
           )}
 
@@ -282,14 +286,15 @@ export function OnlineLobbyModal({
                       value={joinCode}
                       onChange={(e) => setJoinCode(sanitizeRoomCode(e.target.value))}
                       placeholder="e.g. A7K9P2"
-                      maxLength={6}
+                      maxLength={24}
+                      autoComplete="off"
                       className="w-full px-4 py-3.5 rounded-xl bg-[#0D1526] border border-slate-700 focus:border-sky-400 focus:outline-none text-white font-mono-num text-xl font-bold tracking-[0.28em] text-center uppercase placeholder:tracking-normal placeholder:text-slate-500"
                     />
                   </div>
                   <button
                     type="submit"
                     data-testid="join-room-submit"
-                    disabled={!isConnected || busyAction !== null}
+                    disabled={busyAction !== null}
                     className="w-full py-3 rounded-xl bg-sky-500 hover:bg-sky-400 disabled:bg-slate-700 text-slate-950 disabled:text-slate-400 font-display font-bold text-base cursor-pointer disabled:cursor-not-allowed transition-colors"
                   >
                     {busyAction === 'join' ? 'JOINING...' : 'JOIN BY CODE'}
@@ -396,7 +401,7 @@ export function OnlineLobbyModal({
                   <button
                     type="submit"
                     data-testid="create-room-submit"
-                    disabled={!isConnected || busyAction !== null}
+                    disabled={busyAction !== null}
                     className="w-full py-3 rounded-xl bg-gradient-to-r from-sky-500 to-blue-500 hover:from-sky-400 hover:to-blue-400 disabled:from-slate-700 disabled:to-slate-700 text-slate-950 disabled:text-slate-400 font-display font-bold text-base cursor-pointer disabled:cursor-not-allowed transition-colors"
                   >
                     {busyAction === 'create' ? 'CREATING...' : 'CREATE ROOM'}
@@ -415,8 +420,7 @@ export function OnlineLobbyModal({
                 <button
                   type="button"
                   onClick={onRefreshRooms}
-                  disabled={!isConnected}
-                  className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-xs font-semibold text-slate-200 flex items-center gap-1 cursor-pointer"
+                  className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-200 flex items-center gap-1 cursor-pointer"
                 >
                   <RefreshCw className="w-3 h-3" />
                   Refresh
@@ -464,7 +468,7 @@ export function OnlineLobbyModal({
 
                         <button
                           type="button"
-                          disabled={!isConnected || !joinable || busyAction !== null}
+                          disabled={!joinable || busyAction !== null}
                           onClick={() => void handleJoinPublic(rm.code)}
                           className="px-4 py-2 rounded-lg bg-sky-500 hover:bg-sky-400 disabled:bg-slate-800 text-slate-950 disabled:text-slate-500 font-display font-bold text-xs whitespace-nowrap shrink-0 cursor-pointer disabled:cursor-not-allowed transition-colors"
                         >

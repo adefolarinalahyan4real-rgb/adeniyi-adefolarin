@@ -5,7 +5,9 @@ import { buildTrackGeometry } from '../game/logic/physics';
 import {
   MULTIPLAYER_COUNTDOWN_MS,
   MULTIPLAYER_DISCONNECT_GRACE_LOBBY_MS,
+  sanitizePlayerId,
   sanitizePlayerName,
+  sanitizeRoomCode,
 } from '../shared/multiplayer';
 import { MultiplayerRoomManager, type PlayerSessionData } from './roomManager';
 
@@ -254,5 +256,25 @@ describe('MultiplayerRoomManager', () => {
     assert.equal(lb[0].wins, 1);
     assert.equal(lb[1].playerId, 'player_4001');
     assert.equal(lb[1].wins, 0);
+  });
+
+  it('sanitizes pasted room codes, accepts long UIDs, and emits previousRoom on switch', () => {
+    assert.equal(sanitizeRoomCode('CODE: a7k 9p2'), 'A7K9P2');
+    assert.equal(sanitizeRoomCode('Room #B3M4Q8!'), 'B3M4Q8');
+    const longUid = 'firebase_' + 'a'.repeat(80);
+    assert.equal(sanitizePlayerId(longUid), longUid);
+
+    const mgr = new MultiplayerRoomManager();
+    const p1 = makeSession('player_5001', 'HostOne');
+    const p2 = makeSession('player_5002', 'GuestTwo');
+    const r1 = mgr.createRoom(p1, 'sock_1', { maxPlayers: 4, isPublic: true }, 1000);
+    mgr.joinRoom(p2, 'sock_2', r1.room.code, 1100);
+
+    // Host switches to a brand new room -> previousRoom notifies GuestTwo & transfers host
+    const r2 = mgr.createRoom(p1, 'sock_1', { maxPlayers: 4, isPublic: true }, 1200);
+    assert.ok(r2.previousRoom);
+    assert.equal(r2.previousRoom.roomCode, r1.room.code);
+    assert.equal(r2.previousRoom.room?.hostPlayerId, 'player_5002');
+    assert.equal(r2.previousRoom.room?.players.length, 1);
   });
 });

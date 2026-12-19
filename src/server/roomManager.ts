@@ -343,9 +343,13 @@ export class MultiplayerRoomManager {
     socketId: string,
     rawSettings: Partial<RoomSettings>,
     now = Date.now()
-  ): { ok: true; room: RoomStateView } {
+  ): {
+    ok: true;
+    room: RoomStateView;
+    previousRoom?: { roomCode: string; room: RoomStateView | null; results?: MultiplayerRaceResultView };
+  } {
     // Cleanly remove from any previous room first
-    this.leaveRoom(session.playerId, now);
+    const left = this.leaveRoom(session.playerId, now);
     this.bindSocket(socketId, session.playerId);
 
     const settings = this.sanitizeSettings(rawSettings);
@@ -372,7 +376,12 @@ export class MultiplayerRoomManager {
     this.rooms.set(code, room);
     this.playerToRoom.set(session.playerId, code);
 
-    return { ok: true, room: this.toRoomStateView(room) };
+    const previousRoom =
+      left.roomCode && left.roomCode !== code
+        ? { roomCode: left.roomCode, room: left.room, results: left.results }
+        : undefined;
+
+    return { ok: true, room: this.toRoomStateView(room), previousRoom };
   }
 
   public joinRoom(
@@ -380,7 +389,13 @@ export class MultiplayerRoomManager {
     socketId: string,
     rawCode: string,
     now = Date.now()
-  ): { ok: boolean; error?: string; room?: RoomStateView; rejoined?: boolean } {
+  ): {
+    ok: boolean;
+    error?: string;
+    room?: RoomStateView;
+    rejoined?: boolean;
+    previousRoom?: { roomCode: string; room: RoomStateView | null; results?: MultiplayerRaceResultView };
+  } {
     const code = sanitizeRoomCode(rawCode);
     if (code.length < 4) {
       return { ok: false, error: 'Enter a valid 6-character room code.' };
@@ -420,7 +435,11 @@ export class MultiplayerRoomManager {
     }
 
     // Leave any previous room before joining new one
-    this.leaveRoom(session.playerId, now);
+    const left = this.leaveRoom(session.playerId, now);
+    const previousRoom =
+      left.roomCode && left.roomCode !== code
+        ? { roomCode: left.roomCode, room: left.room, results: left.results }
+        : undefined;
 
     const player = this.makeInternalPlayer(
       session,
@@ -432,14 +451,19 @@ export class MultiplayerRoomManager {
     room.players.set(session.playerId, player);
     this.playerToRoom.set(session.playerId, code);
 
-    return { ok: true, room: this.toRoomStateView(room), rejoined: false };
+    return { ok: true, room: this.toRoomStateView(room), rejoined: false, previousRoom };
   }
 
   public quickMatch(
     session: PlayerSessionData,
     socketId: string,
     now = Date.now()
-  ): { ok: true; matched: boolean; room: RoomStateView } {
+  ): {
+    ok: true;
+    matched: boolean;
+    room: RoomStateView;
+    previousRoom?: { roomCode: string; room: RoomStateView | null; results?: MultiplayerRaceResultView };
+  } {
     this.bindSocket(socketId, session.playerId);
 
     // Find best available public waiting room with open slot
@@ -450,7 +474,7 @@ export class MultiplayerRoomManager {
       if (room.players.has(session.playerId)) {
         const rejoined = this.joinRoom(session, socketId, room.code, now);
         if (rejoined.ok && rejoined.room) {
-          return { ok: true, matched: true, room: rejoined.room };
+          return { ok: true, matched: true, room: rejoined.room, previousRoom: rejoined.previousRoom };
         }
       }
       if (!candidate || room.players.size > candidate.players.size) {
@@ -461,7 +485,7 @@ export class MultiplayerRoomManager {
     if (candidate) {
       const joined = this.joinRoom(session, socketId, candidate.code, now);
       if (joined.ok && joined.room) {
-        return { ok: true, matched: true, room: joined.room };
+        return { ok: true, matched: true, room: joined.room, previousRoom: joined.previousRoom };
       }
     }
 
@@ -471,7 +495,7 @@ export class MultiplayerRoomManager {
       { trackId: 'jungle_valley', laps: 2, maxPlayers: 8, isPublic: true },
       now
     );
-    return { ok: true, matched: false, room: created.room };
+    return { ok: true, matched: false, room: created.room, previousRoom: created.previousRoom };
   }
 
   public setReady(
