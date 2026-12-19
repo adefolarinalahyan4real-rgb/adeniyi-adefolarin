@@ -18,6 +18,11 @@ import {
   triggerOilSpin,
 } from '../logic/physics';
 import {
+  ClientCarSyncPayload,
+  RaceSnapshotMessage,
+  RoomStateView,
+} from '../../shared/multiplayer';
+import {
   HazardType,
   HudTelemetry,
   PowerUpType,
@@ -34,16 +39,20 @@ interface RacerEntity {
   name: string;
   carName: string;
   isPlayer: boolean;
+  isRemote: boolean;
   isBoss: boolean;
+  connected: boolean;
   color: string;
   sprite: Phaser.GameObjects.Image;
   shieldRing?: Phaser.GameObjects.Arc;
+  nameLabel?: Phaser.GameObjects.Text;
   physics: CarPhysicsState;
   stats: EffectiveCarStats;
   lap: number;
   prevTrackDist: number;
   checkpointsCleared: 0 | 1 | 2 | 3;
   totalProgress: number;
+  position: number;
   raceState: RacerRaceState;
   finished: boolean;
   finishTimeMs: number;
@@ -53,6 +62,11 @@ interface RacerEntity {
   bayAngle: number;
   laneOffset: number;
   sampleIdx: number;
+  remoteTargetX?: number;
+  remoteTargetY?: number;
+  remoteTargetAngle?: number;
+  remoteTargetVx?: number;
+  remoteTargetVy?: number;
 }
 
 interface TrackItemEntity {
@@ -73,6 +87,7 @@ export interface RaceCallbacks {
   onHudUpdate: (hud: HudTelemetry) => void;
   onRaceFinish: (result: RaceResult) => void;
   onPauseRequested: () => void;
+  onMultiplayerStateEmit?: (payload: ClientCarSyncPayload) => void;
 }
 
 const WORLD_W = 2400;
@@ -145,6 +160,22 @@ export class RaceScene extends Phaser.Scene {
   private screechCooldown = 0;
   private finishCount = 0;
 
+  // Online multiplayer mode state
+  private isOnline = false;
+  private onlineRoom: RoomStateView | null = null;
+  private localPlayerId = '';
+  private onlineRaceStartAt = 0;
+  private serverTimeOffsetMs = 0;
+  private netEmitTimer = 0;
+  private netSeq = 0;
+  private onlineServerElapsedMs = 0;
+  private pendingMultiplayerStart: {
+    room: RoomStateView;
+    localPlayerId: string;
+    save: SaveData;
+    serverTimeOffsetMs: number;
+  } | null = null;
+
   constructor(callbacks: RaceCallbacks) {
     super({ key: 'RaceScene' });
     this.callbacks = callbacks;
@@ -171,7 +202,11 @@ export class RaceScene extends Phaser.Scene {
       soundEngine.stopMusic();
     });
 
-    if (this.pendingStart) {
+    if (this.pendingMultiplayerStart) {
+      const mp = this.pendingMultiplayerStart;
+      this.pendingMultiplayerStart = null;
+      this.startMultiplayerRace(mp.room, mp.localPlayerId, mp.save, mp.serverTimeOffsetMs);
+    } else if (this.pendingStart) {
       const { config, save } = this.pendingStart;
       this.pendingStart = null;
       this.startRace(config, save);
@@ -220,6 +255,8 @@ export class RaceScene extends Phaser.Scene {
 
   public startAttractMode(): void {
     if (!this.isCreated) return;
+    this.isOnline = false;
+    this.onlineRoom = null;
     this.setupWorld({
       mode: 'quick',
       trackId: 'jungle_valley',
@@ -235,6 +272,8 @@ export class RaceScene extends Phaser.Scene {
       this.pendingStart = { config, save };
       return;
     }
+    this.isOnline = false;
+    this.onlineRoom = null;
     this.saveData = save;
     this.setupWorld(config);
     soundEngine.startEngine();
@@ -245,13 +284,133 @@ export class RaceScene extends Phaser.Scene {
     );
   }
 
+  public startMultiplayerRace(
+    room: RoomStateView,
+    localPlayerId: string,
+    save: SaveData,
+    serverTimeOffsetMs = 0
+  ): void {
+    if (!this.isCreated) {
+      this.pendingMultiplayerStart = { room, localPlayerId, save, serverTimeOffsetMs };
+      return;
+    }
+    this.isOnline = true;
+    this.onlineRoom = room;
+    this.localPlayerId = localPlayerId;
+    this.saveData = save;
+    this.serverTimeOffsetMs = serverTimeOffsetMs;
+    this.onlineRaceStartAt = room.raceStartAt ?? Date.now() + 3000;
+    this.netEmitTimer = 0;
+    this.netSeq = 0;
+    this.onlineServerElapsedMs = 0;
+
+    this.setupWorld({
+      mode: 'online',
+      trackId: room.settings.trackId,
+      laps: room.settings.laps,
+      aiCount: 0,
+      aiDifficulty: 0,
+      rewardCoins: 180,
+    });
+
+    soundEngine.startEngine();
+    soundEngine.startTrackMusic(
+      this.track.musicTempo,
+      this.track.musicRootHz,
+      this.track.musicScale
+    );
+  }
+
+  public applyMultiplayerSnapshot(snapshot: RaceSnapshotMessage): void {
+    if (!this.isOnline || !this.onlineRoom || snapshot.roomCode !== this.onlineRoom.code) return;
+    this.onlineServerElapsedMs = snapshot.elapsedMs;
+
+    const { samples, roadWidth } = this.geometry;
+    for (const sr of snapshot.racers) {
+      const entity = this.racers.find((r) => r.id === sr.playerId);
+      if (!entity) continue;
+
+      entity.connected = sr.connected;
+      entity.position = sr.position;
+      entity.lap = sr.lap;
+      entity.totalProgress = sr.totalProgress;
+
+      if (sr.raceState === 'FINISHED' && entity.raceState !== 'FINISHED') {
+        entity.raceState = 'FINISHED';
+        entity.finished = true;
+        entity.finishTimeMs = sr.finishTimeMs;
+        entity.finishOrder = sr.finishOrder;
+        entity.lap = this.config.laps;
+
+        const baySampleIdx = (6 + Math.max(1, sr.finishOrder) * 2) % samples.length;
+        const baySample = samples[baySampleIdx];
+        const bayLateral = (sr.finishOrder % 2 === 0 ? 1 : -1) * (roadWidth * 0.42);
+        entity.bayX = baySample.x + baySample.nx * bayLateral;
+        entity.bayY = baySample.y + baySample.ny * bayLateral;
+        entity.bayAngle = baySample.angle;
+
+        if (entity.isPlayer) {
+          this.keysHeld.clear();
+          this.touchInput = {
+            accelerate: false,
+            brake: false,
+            left: false,
+            right: false,
+            nitro: false,
+          };
+          this.bannerMessage = `FINISHED #${sr.finishOrder}!`;
+          this.bannerTimer = 2.6;
+          soundEngine.playVictory();
+        }
+      }
+
+      if (entity.isRemote) {
+        entity.remoteTargetX = sr.x;
+        entity.remoteTargetY = sr.y;
+        entity.remoteTargetAngle = sr.angle;
+        entity.remoteTargetVx = sr.vx;
+        entity.remoteTargetVy = sr.vy;
+        entity.physics.speed = sr.speed;
+        entity.physics.isNitroActive = sr.isNitroActive;
+        entity.physics.isDrifting = sr.isDrifting;
+        entity.physics.isSpinning = sr.isSpinning;
+        entity.physics.jumpTimer = sr.jumpTimer;
+        entity.physics.shieldTimer = sr.shieldTimer;
+      }
+
+      if (entity.nameLabel) {
+        const suffix = !sr.connected
+          ? ' (OFFLINE)'
+          : entity.raceState === 'FINISHED'
+            ? ' · FINISHED'
+            : '';
+        entity.nameLabel.setText(`${entity.name}${suffix}`);
+        entity.nameLabel.setColor(
+          entity.raceState === 'FINISHED'
+            ? '#4ADE80'
+            : !sr.connected
+              ? '#94A3B8'
+              : entity.isPlayer
+                ? '#FACC15'
+                : '#F8FAFC'
+        );
+      }
+    }
+  }
+
+  public stopMultiplayerRace(): void {
+    this.raceFinished = true;
+    soundEngine.stopEngine();
+    soundEngine.stopMusic();
+  }
+
   private setupWorld(config: RaceConfig): void {
     this.config = config;
     this.isAttract = Boolean(config.isAttract);
     this.isPaused = false;
     this.raceStarted = this.isAttract;
     this.raceFinished = false;
-    this.countdownTimer = this.isAttract ? 0 : 2.1;
+    this.countdownTimer = this.isAttract ? 0 : this.isOnline ? 3.0 : 2.1;
     this.lastCountdownStep = -1;
     this.elapsedMs = 0;
     this.hitstopTimer = 0;
@@ -667,9 +826,114 @@ export class RaceScene extends Phaser.Scene {
     }
   }
 
+  private createNameLabel(x: number, y: number, label: string, isPlayer: boolean): Phaser.GameObjects.Text {
+    return this.add
+      .text(x, y - 34, label, {
+        fontFamily: '"Chakra Petch", sans-serif',
+        fontSize: '13px',
+        fontStyle: 'bold',
+        color: isPlayer ? '#FACC15' : '#F8FAFC',
+        backgroundColor: 'rgba(7, 11, 20, 0.78)',
+        padding: { x: 6, y: 2 },
+      })
+      .setOrigin(0.5, 1)
+      .setDepth(8);
+  }
+
   private spawnRacers(): void {
     const { samples, roadWidth } = this.geometry;
     const n = samples.length;
+
+    // Real online multiplayer spawn — zero fake AI racers!
+    if (this.isOnline && this.onlineRoom) {
+      const players = [...this.onlineRoom.players].sort((a, b) => a.gridIndex - b.gridIndex);
+      players.forEach((p, idx) => {
+        const isLocal = p.playerId === this.localPlayerId;
+        const row = Math.floor(p.gridIndex / 2);
+        const col = p.gridIndex % 2 === 0 ? -1 : 1;
+        const sampleIdx = (n - 6 - row * 4 + n) % n;
+        const s = samples[sampleIdx];
+        const lateral = col * (roadWidth * 0.18);
+        const sx = s.x + s.nx * lateral;
+        const sy = s.y + s.ny * lateral;
+
+        const carSpec = getCarById(p.carId);
+        const texKey = `car_tex_mp_${idx}`;
+        registerCarTexture(this, texKey, carSpec.shape, p.carColor, carSpec.accentColor, p.carSkin);
+
+        const sprite = this.add.image(sx, sy, texKey).setDepth(5).setRotation(s.angle);
+        const shieldRing = this.add.circle(sx, sy, 28, 0x06b6d4, 0.22).setDepth(5).setVisible(false);
+        shieldRing.setStrokeStyle(2.5, 0x22d3ee, 0.9);
+        const nameLabel = this.createNameLabel(sx, sy, p.displayName, isLocal);
+
+        const upgrades = isLocal ? this.saveData?.carUpgrades[carSpec.id] : undefined;
+        const stats = computeEffectiveCarStats(carSpec, upgrades);
+
+        this.racers.push({
+          id: p.playerId,
+          name: p.displayName,
+          carName: carSpec.name,
+          isPlayer: isLocal,
+          isRemote: !isLocal,
+          isBoss: false,
+          connected: p.connected,
+          color: p.carColor,
+          sprite,
+          shieldRing,
+          nameLabel,
+          physics: {
+            x: sx,
+            y: sy,
+            vx: 0,
+            vy: 0,
+            angle: s.angle,
+            speed: 0,
+            nitro: 70,
+            isNitroActive: false,
+            isDrifting: false,
+            isSpinning: false,
+            spinElapsed: 0,
+            spinDuration: 0.8,
+            spinStartAngle: s.angle,
+            spinTargetAngle: s.angle,
+            oilImmunityTimer: 0,
+            slowTimer: 0,
+            jumpTimer: 0,
+            shieldTimer: 0,
+            magnetTimer: 0,
+            health: 100,
+          },
+          stats,
+          lap: -1,
+          prevTrackDist: s.distFromStart,
+          checkpointsCleared: 0,
+          totalProgress: s.distFromStart - this.geometry.totalLength,
+          position: idx + 1,
+          raceState: 'RACING',
+          finished: false,
+          finishTimeMs: 0,
+          finishOrder: 0,
+          bayX: sx,
+          bayY: sy,
+          bayAngle: s.angle,
+          laneOffset: lateral,
+          sampleIdx,
+          remoteTargetX: sx,
+          remoteTargetY: sy,
+          remoteTargetAngle: s.angle,
+          remoteTargetVx: 0,
+          remoteTargetVy: 0,
+        });
+      });
+
+      // Focus camera immediately on local player car
+      const localRacer = this.racers.find((r) => r.isPlayer);
+      if (localRacer) {
+        this.cameras.main.startFollow(localRacer.sprite, true, 0.14, 0.14);
+        this.cameras.main.centerOn(localRacer.sprite.x, localRacer.sprite.y);
+      }
+      return;
+    }
 
     const totalRacers = this.isAttract ? 5 : 1 + this.config.aiCount;
     const playerCar = this.saveData ? getCarById(this.saveData.selectedCarId) : CARS[0];
@@ -725,20 +989,27 @@ export class RaceScene extends Phaser.Scene {
       }
 
       const name = isPlayer
-        ? 'You'
+        ? this.saveData?.profile?.displayName || 'You'
         : isBoss
           ? this.config.objective?.bossName ?? 'Rival Boss'
           : AI_NAMES[i % AI_NAMES.length];
+
+      const nameLabel = !this.isAttract
+        ? this.createNameLabel(sx, sy, name, isPlayer)
+        : undefined;
 
       this.racers.push({
         id: isPlayer ? 'player' : `ai-${i}`,
         name,
         carName: carSpec.name,
         isPlayer,
+        isRemote: false,
         isBoss,
+        connected: true,
         color,
         sprite,
         shieldRing,
+        nameLabel,
         physics: {
           x: sx,
           y: sy,
@@ -766,6 +1037,7 @@ export class RaceScene extends Phaser.Scene {
         prevTrackDist: s.distFromStart,
         checkpointsCleared: 0,
         totalProgress: s.distFromStart - this.geometry.totalLength,
+        position: i + 1,
         raceState: 'RACING',
         finished: false,
         finishTimeMs: 0,
@@ -796,18 +1068,35 @@ export class RaceScene extends Phaser.Scene {
       if (this.bannerTimer === 0) this.bannerMessage = '';
     }
 
-    // Countdown gate before GO!
+    // Countdown gate before GO! (server-synced in online multiplayer)
     if (!this.raceStarted) {
-      this.countdownTimer -= dt;
-      const step = this.countdownTimer > 1.4 ? 3 : this.countdownTimer > 0.7 ? 2 : this.countdownTimer > 0 ? 1 : 0;
-      if (step !== this.lastCountdownStep) {
-        this.lastCountdownStep = step;
-        soundEngine.playCountdown(step === 0);
-      }
-      if (this.countdownTimer <= 0) {
-        this.raceStarted = true;
-        this.bannerMessage = 'GO!';
-        this.bannerTimer = 0.8;
+      if (this.isOnline) {
+        const remainingMs = this.onlineRaceStartAt - (Date.now() + this.serverTimeOffsetMs);
+        this.countdownTimer = Math.max(0, remainingMs / 1000);
+        const step =
+          remainingMs > 2000 ? 3 : remainingMs > 1000 ? 2 : remainingMs > 0 ? 1 : 0;
+        if (step !== this.lastCountdownStep) {
+          this.lastCountdownStep = step;
+          soundEngine.playCountdown(step === 0);
+        }
+        if (remainingMs <= 0) {
+          this.raceStarted = true;
+          this.bannerMessage = 'GO!';
+          this.bannerTimer = 0.8;
+        }
+      } else {
+        this.countdownTimer -= dt;
+        const step =
+          this.countdownTimer > 1.4 ? 3 : this.countdownTimer > 0.7 ? 2 : this.countdownTimer > 0 ? 1 : 0;
+        if (step !== this.lastCountdownStep) {
+          this.lastCountdownStep = step;
+          soundEngine.playCountdown(step === 0);
+        }
+        if (this.countdownTimer <= 0) {
+          this.raceStarted = true;
+          this.bannerMessage = 'GO!';
+          this.bannerTimer = 0.8;
+        }
       }
       this.hudThrottleTimer += dt;
       if (this.hudThrottleTimer >= 0.06) {
@@ -817,7 +1106,9 @@ export class RaceScene extends Phaser.Scene {
       return;
     }
 
-    this.elapsedMs += dt * 1000;
+    this.elapsedMs = this.isOnline
+      ? Math.max(this.elapsedMs + dt * 1000, this.onlineServerElapsedMs)
+      : this.elapsedMs + dt * 1000;
     this.screechCooldown = Math.max(0, this.screechCooldown - dt);
 
     this.updateItems(dt);
@@ -826,13 +1117,37 @@ export class RaceScene extends Phaser.Scene {
     this.checkItemInteractions();
     this.updateCameraShake(dt);
 
+    if (this.isOnline) {
+      const local = this.racers.find((r) => r.isPlayer);
+      if (local && local.raceState === 'RACING') {
+        this.netEmitTimer += dt;
+        if (this.netEmitTimer >= 0.05) {
+          this.netEmitTimer = 0;
+          this.callbacks.onMultiplayerStateEmit?.({
+            x: local.physics.x,
+            y: local.physics.y,
+            vx: local.physics.vx,
+            vy: local.physics.vy,
+            angle: local.physics.angle,
+            speed: local.physics.speed,
+            isNitroActive: local.physics.isNitroActive,
+            isDrifting: local.physics.isDrifting,
+            isSpinning: local.physics.isSpinning,
+            jumpTimer: local.physics.jumpTimer,
+            shieldTimer: local.physics.shieldTimer,
+            seq: ++this.netSeq,
+          });
+        }
+      }
+    }
+
     if (!this.isAttract) {
       const player = this.racers.find((r) => r.isPlayer);
       if (player) {
         soundEngine.updateEngine(
           player.physics.speed / player.stats.maxSpeed,
           player.physics.isNitroActive,
-          true
+          player.raceState === 'RACING'
         );
       }
       this.hudThrottleTimer += dt;
@@ -903,6 +1218,63 @@ export class RaceScene extends Phaser.Scene {
           .setScale(1);
         if (racer.shieldRing) {
           racer.shieldRing.setVisible(false);
+        }
+        if (racer.nameLabel) {
+          racer.nameLabel.setPosition(racer.physics.x, racer.physics.y - 34);
+          if (!racer.nameLabel.text.includes('FINISHED')) {
+            racer.nameLabel.setText(`${racer.name} · FINISHED`);
+            racer.nameLabel.setColor('#4ADE80');
+          }
+        }
+        continue;
+      }
+
+      // Remote online players smoothly interpolate toward latest server snapshot
+      if (racer.isRemote) {
+        const tx = racer.remoteTargetX ?? racer.physics.x;
+        const ty = racer.remoteTargetY ?? racer.physics.y;
+        const ta = racer.remoteTargetAngle ?? racer.physics.angle;
+        const dist = Math.hypot(tx - racer.physics.x, ty - racer.physics.y);
+
+        if (dist > 280) {
+          racer.physics.x = tx;
+          racer.physics.y = ty;
+        } else {
+          const alpha = Math.min(1, dt * 14);
+          racer.physics.x += (tx - racer.physics.x) * alpha;
+          racer.physics.y += (ty - racer.physics.y) * alpha;
+        }
+
+        let diff = ta - racer.physics.angle;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        racer.physics.angle += diff * Math.min(1, dt * 14);
+
+        const jumpScale =
+          racer.physics.jumpTimer > 0
+            ? 1 + Math.sin((racer.physics.jumpTimer / 0.65) * Math.PI) * 0.35
+            : 1;
+        racer.sprite
+          .setPosition(racer.physics.x, racer.physics.y)
+          .setRotation(racer.physics.angle)
+          .setScale(jumpScale)
+          .setAlpha(racer.connected ? 1 : 0.45);
+        if (racer.shieldRing) {
+          racer.shieldRing
+            .setPosition(racer.physics.x, racer.physics.y)
+            .setVisible(racer.physics.shieldTimer > 0);
+        }
+        if (racer.nameLabel) {
+          racer.nameLabel.setPosition(racer.physics.x, racer.physics.y - 34);
+        }
+        if (racer.physics.isDrifting) {
+          this.skidGraphics.fillStyle(0x090d16, 0.28);
+          this.skidGraphics.fillCircle(racer.physics.x, racer.physics.y, 4);
+        }
+        if (racer.physics.isNitroActive) {
+          const bx = racer.physics.x - Math.cos(racer.physics.angle) * 24;
+          const by = racer.physics.y - Math.sin(racer.physics.angle) * 24;
+          this.nitroEmitter.emitParticleAt(bx, by, 1);
         }
         continue;
       }
@@ -991,6 +1363,10 @@ export class RaceScene extends Phaser.Scene {
           .setVisible(racer.physics.shieldTimer > 0);
       }
 
+      if (racer.nameLabel) {
+        racer.nameLabel.setPosition(racer.physics.x, racer.physics.y - 34);
+      }
+
       // Particles & skidmarks
       if (racer.physics.isDrifting) {
         this.skidGraphics.fillStyle(0x090d16, 0.32);
@@ -1055,8 +1431,29 @@ export class RaceScene extends Phaser.Scene {
         if (racer.isPlayer) {
           this.keysHeld.clear();
           this.touchInput = { accelerate: false, brake: false, left: false, right: false, nitro: false };
-          this.completeRace();
-          return;
+          if (this.isOnline) {
+            // Immediately send final finish coordinate to server for authoritative validation
+            this.callbacks.onMultiplayerStateEmit?.({
+              x: racer.physics.x,
+              y: racer.physics.y,
+              vx: racer.physics.vx,
+              vy: racer.physics.vy,
+              angle: racer.physics.angle,
+              speed: racer.physics.speed,
+              isNitroActive: false,
+              isDrifting: false,
+              isSpinning: false,
+              jumpTimer: 0,
+              shieldTimer: 0,
+              seq: ++this.netSeq,
+            });
+            this.bannerMessage = 'FINISHED! Waiting for racers...';
+            this.bannerTimer = 4.0;
+            soundEngine.playVictory();
+          } else {
+            this.completeRace();
+            return;
+          }
         }
       }
     }
@@ -1108,7 +1505,7 @@ export class RaceScene extends Phaser.Scene {
     if (this.isAttract) return;
 
     for (const racer of this.racers) {
-      if (racer.raceState === 'FINISHED') continue;
+      if (racer.raceState === 'FINISHED' || racer.isRemote) continue;
       for (const item of this.items) {
         if (!item.active) continue;
         const dist = Math.hypot(racer.physics.x - item.sprite.x, racer.physics.y - item.sprite.y);
@@ -1279,12 +1676,17 @@ export class RaceScene extends Phaser.Scene {
     if (!player) return;
 
     const sorted = this.getSortedStandings();
-    const pos = sorted.findIndex((r) => r.isPlayer) + 1;
+    const pos = this.isOnline && player.position > 0 ? player.position : sorted.findIndex((r) => r.isPlayer) + 1;
 
     let countdownText = '';
     if (!this.raceStarted) {
-      countdownText =
-        this.countdownTimer > 1.4 ? '3' : this.countdownTimer > 0.7 ? '2' : '1';
+      if (this.isOnline) {
+        countdownText =
+          this.countdownTimer > 2.0 ? '3' : this.countdownTimer > 1.0 ? '2' : '1';
+      } else {
+        countdownText =
+          this.countdownTimer > 1.4 ? '3' : this.countdownTimer > 0.7 ? '2' : '1';
+      }
     } else if (this.bannerTimer > 0 && this.bannerMessage === 'GO!') {
       countdownText = 'GO!';
     }
@@ -1293,7 +1695,7 @@ export class RaceScene extends Phaser.Scene {
       countdownText,
       position: pos,
       totalRacers: this.racers.length,
-      lap: Math.max(1, Math.min(this.config.laps, player.lap + 1)),
+      lap: Math.max(1, Math.min(this.config.laps, this.isOnline ? player.lap + 1 : player.lap + 1)),
       totalLaps: this.config.laps,
       elapsedMs: this.elapsedMs,
       speedKmh: Math.round(player.physics.speed * 0.44),
@@ -1305,6 +1707,17 @@ export class RaceScene extends Phaser.Scene {
       activeShieldMs: Math.round(player.physics.shieldTimer * 1000),
       activeMagnetMs: Math.round(player.physics.magnetTimer * 1000),
       bannerMessage: this.bannerMessage,
+      localFinished: player.raceState === 'FINISHED',
+      racerStatuses: sorted.map((r, i) => ({
+        id: r.id,
+        name: r.name,
+        position: i + 1,
+        lap: Math.max(1, Math.min(this.config.laps, r.raceState === 'FINISHED' ? this.config.laps : r.lap + 1)),
+        finished: r.raceState === 'FINISHED',
+        isPlayer: r.isPlayer,
+        connected: r.connected,
+        color: r.color,
+      })),
       minimapPoints: this.racers.map((r) => ({
         x: r.physics.x / WORLD_W,
         y: r.physics.y / WORLD_H,

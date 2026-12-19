@@ -8,17 +8,21 @@ export function BrandLogoSvg() {
       <defs>
         <linearGradient id="usrGold" x1="0" y1="0" x2="0" y2="1">
           <stop offset="0%" stopColor="#FEF08A" />
-          <stop offset="50%" stopColor="#F59E0B" />
-          <stop offset="100%" stopColor="#EA580C" />
+          <stop offset="50%" stopColor="#FACC15" />
+          <stop offset="100%" stopColor="#F97316" />
+        </linearGradient>
+        <linearGradient id="usrBlue" x1="0" y1="0" x2="1" y2="0">
+          <stop offset="0%" stopColor="#0EA5E9" />
+          <stop offset="100%" stopColor="#38BDF8" />
         </linearGradient>
       </defs>
       {/* Speed wing silhouette */}
-      <path d="M12 24 L92 24 L74 42 L4 42 Z" fill="#EF4444" stroke="#090D16" strokeWidth="3" />
-      <path d="M22 48 L84 48 L70 62 L14 62 Z" fill="#F59E0B" stroke="#090D16" strokeWidth="3" />
+      <path d="M12 24 L92 24 L74 42 L4 42 Z" fill="url(#usrBlue)" stroke="#070B14" strokeWidth="3" />
+      <path d="M22 48 L84 48 L70 62 L14 62 Z" fill="#F97316" stroke="#070B14" strokeWidth="3" />
       {/* Checkered crest */}
-      <rect x="86" y="16" width="24" height="24" rx="4" fill="#FFFFFF" stroke="#090D16" strokeWidth="3" />
-      <rect x="88" y="18" width="10" height="10" fill="#090D16" />
-      <rect x="98" y="28" width="10" height="10" fill="#090D16" />
+      <rect x="86" y="16" width="24" height="24" rx="4" fill="#FFFFFF" stroke="#070B14" strokeWidth="3" />
+      <rect x="88" y="18" width="10" height="10" fill="#070B14" />
+      <rect x="98" y="28" width="10" height="10" fill="#070B14" />
 
       <text
         x="122"

@@ -45,16 +45,20 @@ export function GarageModal({
   ];
 
   return (
-    <div className="fixed inset-0 z-40 bg-slate-950/85 flex items-center justify-center p-3 sm:p-6">
-      <div className="w-full max-w-5xl max-h-[92vh] bg-slate-900 border-2 border-slate-700 rounded-2xl flex flex-col overflow-hidden shadow-2xl">
+    <div className="fixed inset-0 z-40 bg-[#04070E]/90 flex items-center justify-center p-3 sm:p-6">
+      <div className="w-full max-w-5xl max-h-[92vh] bg-[#0D1526] border border-sky-500/35 rounded-2xl flex flex-col overflow-hidden shadow-[0_24px_80px_rgba(0,0,0,0.65)] racing-panel-in">
         {/* Header */}
-        <div className="flex items-center justify-between px-5 py-4 border-b border-slate-800">
+        <div className="flex items-center justify-between px-5 py-4 border-b border-slate-800 bg-gradient-to-r from-sky-500/15 via-transparent to-orange-500/10">
           <div>
-            <h2 className="font-display text-2xl font-bold text-white">CAR GARAGE (15 VEHICLES)</h2>
-            <p className="text-xs text-slate-400">Buy cars, customize paint & skins, and tune performance</p>
+            <h2 className="font-display text-2xl font-bold text-white tracking-wide">
+              CAR GARAGE (15 VEHICLES)
+            </h2>
+            <p className="text-xs text-slate-300">
+              Buy cars, customize paint & skins, and tune performance
+            </p>
           </div>
           <div className="flex items-center gap-3">
-            <span className="flex items-center gap-1.5 bg-slate-800 border border-slate-700 px-3 py-1.5 rounded-lg font-mono-num text-sm font-bold text-amber-300">
+            <span className="flex items-center gap-1.5 bg-[#070B14] border border-yellow-400/35 px-3 py-1.5 rounded-lg font-mono-num text-sm font-bold text-yellow-300">
               <CoinSvg className="w-4 h-4" />
               {save.coins.toLocaleString()}
             </span>
@@ -62,7 +66,7 @@ export function GarageModal({
               type="button"
               aria-label="Close Garage"
               onClick={onClose}
-              className="w-9 h-9 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 flex items-center justify-center cursor-pointer"
+              className="w-9 h-9 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 flex items-center justify-center cursor-pointer"
             >
               <X className="w-5 h-5" />
             </button>

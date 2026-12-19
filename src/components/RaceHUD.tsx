@@ -1,7 +1,19 @@
 import { useMemo, useRef } from 'react';
-import { Volume2, VolumeX, Pause, Shield, Magnet, ChevronLeft, ChevronRight, Flame } from 'lucide-react';
+import {
+  ChevronLeft,
+  ChevronRight,
+  Flag,
+  Flame,
+  Magnet,
+  Pause,
+  Shield,
+  Volume2,
+  VolumeX,
+  WifiOff,
+} from 'lucide-react';
 import { getTrackById } from '../game/data/tracks';
 import { CarControlInput } from '../game/logic/physics';
+import type { ConnectionStatus } from '../game/multiplayer/socketClient';
 import { HudTelemetry, TrackThemeId } from '../game/types';
 import { CoinSvg, NitroSvg } from './Icons';
 
@@ -10,6 +22,8 @@ interface RaceHUDProps {
   trackId: TrackThemeId;
   muted: boolean;
   showTouchControls: boolean;
+  isOnline?: boolean;
+  connectionStatus?: ConnectionStatus;
   objectiveLabel?: string;
   onToggleMute: () => void;
   onPause: () => void;
@@ -38,6 +52,8 @@ export function RaceHUD({
   trackId,
   muted,
   showTouchControls,
+  isOnline = false,
+  connectionStatus = 'connected',
   objectiveLabel,
   onToggleMute,
   onPause,
@@ -72,24 +88,24 @@ export function RaceHUD({
         <div className="flex flex-col gap-1.5">
           <div className="flex items-baseline gap-0.5 font-display arcade-stroke leading-none">
             <span className="text-3xl sm:text-4xl font-bold text-white font-mono-num">{ord.num}</span>
-            <span className="text-lg sm:text-xl font-bold text-amber-400">{ord.suf}</span>
-            <span className="ml-1.5 text-xs font-semibold text-slate-300">/ {hud.totalRacers}</span>
+            <span className="text-lg sm:text-xl font-bold text-yellow-400">{ord.suf}</span>
+            <span className="ml-1.5 text-xs font-semibold text-sky-200">/ {hud.totalRacers}</span>
           </div>
 
-          {/* Vector Minimap matching top-left screenshot */}
-          <div className="w-24 h-18 sm:w-28 sm:h-21 rounded-lg bg-slate-950/65 border-2 border-slate-900 p-1.5">
+          {/* Vector Minimap */}
+          <div className="w-24 h-18 sm:w-28 sm:h-21 rounded-xl bg-[#070B14]/75 border border-sky-500/35 p-1.5">
             <svg viewBox="0 0 100 100" className="w-full h-full overflow-visible">
               <path
                 d={trackPath}
                 fill="none"
-                stroke="#090d16"
+                stroke="#070B14"
                 strokeWidth="12"
                 strokeLinejoin="round"
               />
               <path
                 d={trackPath}
                 fill="none"
-                stroke="#F8FAFC"
+                stroke="#E2E8F0"
                 strokeWidth="7"
                 strokeLinejoin="round"
               />
@@ -98,17 +114,49 @@ export function RaceHUD({
                   key={idx}
                   cx={pt.x * 100}
                   cy={pt.y * 100}
-                  r={pt.isPlayer ? 6 : 4.2}
+                  r={pt.isPlayer ? 6 : 4.3}
                   fill={pt.isPlayer ? '#FACC15' : pt.color}
-                  stroke="#090d16"
+                  stroke="#070B14"
                   strokeWidth="1.6"
                 />
               ))}
             </svg>
           </div>
+
+          {/* Online Live Standings Strip */}
+          {isOnline && hud.racerStatuses && hud.racerStatuses.length > 0 && (
+            <div className="hidden md:flex flex-col gap-1 bg-[#070B14]/82 border border-sky-500/30 rounded-xl p-2 w-48">
+              {hud.racerStatuses.map((r) => (
+                <div
+                  key={r.id}
+                  className={`flex items-center justify-between gap-2 text-[11px] leading-tight ${
+                    r.isPlayer ? 'text-yellow-300 font-bold' : 'text-slate-200'
+                  } ${!r.connected ? 'opacity-50' : ''}`}
+                >
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <span className="font-mono-num text-slate-400 w-4 shrink-0">#{r.position}</span>
+                    <span
+                      className="w-2 h-2 rounded-full shrink-0"
+                      style={{ backgroundColor: r.color }}
+                    />
+                    <span className="truncate">{r.name}</span>
+                  </div>
+                  <span className="font-mono-num text-[10px] shrink-0">
+                    {!r.connected ? (
+                      <span className="text-orange-400">OFF</span>
+                    ) : r.finished ? (
+                      <span className="text-emerald-400 font-bold">FINISHED</span>
+                    ) : (
+                      `L${r.lap}`
+                    )}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
 
-        {/* Top-Center Race Timer & Objective */}
+        {/* Top-Center Race Timer, Objective & Online Reconnect Banner */}
         <div className="flex flex-col items-center gap-1">
           <div
             data-testid="hud-timer"
@@ -116,11 +164,21 @@ export function RaceHUD({
           >
             {formatRaceTime(hud.elapsedMs)}
           </div>
-          {objectiveLabel && (
-            <div className="hidden sm:block text-xs font-semibold text-amber-300 bg-slate-950/75 px-3 py-0.5 rounded border border-slate-800">
+          {isOnline && connectionStatus !== 'connected' ? (
+            <div className="inline-flex items-center gap-1.5 text-xs font-bold text-orange-200 bg-orange-950/90 px-3 py-1 rounded-lg border border-orange-400/60">
+              <WifiOff className="w-3.5 h-3.5" />
+              Connection Lost — Reconnecting...
+            </div>
+          ) : isOnline && hud.localFinished ? (
+            <div className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-200 bg-emerald-950/90 px-3 py-1 rounded-lg border border-emerald-400/60">
+              <Flag className="w-3.5 h-3.5" />
+              FINISHED! Waiting for other racers...
+            </div>
+          ) : objectiveLabel ? (
+            <div className="hidden sm:block text-xs font-semibold text-yellow-300 bg-[#070B14]/80 px-3 py-0.5 rounded-lg border border-sky-500/25">
               {objectiveLabel}
             </div>
-          )}
+          ) : null}
         </div>
 
         {/* Top-Right Cluster: LAP + Speed + Coins + Utility */}
@@ -130,7 +188,7 @@ export function RaceHUD({
               data-testid="hud-lap"
               className="font-display text-xl sm:text-3xl font-bold text-white arcade-stroke leading-none"
             >
-              LAP <span className="font-mono-num text-amber-400">{hud.lap}/{hud.totalLaps}</span>
+              LAP <span className="font-mono-num text-yellow-400">{hud.lap}/{hud.totalLaps}</span>
             </div>
 
             <div className="flex items-center gap-1.5 pointer-events-auto">
@@ -142,19 +200,23 @@ export function RaceHUD({
                   e.currentTarget.blur();
                   onToggleMute();
                 }}
-                className="w-9 h-9 rounded-lg bg-slate-900/90 border-2 border-slate-950 text-white hover:bg-slate-800 flex items-center justify-center transition-colors cursor-pointer"
+                className="w-9 h-9 rounded-lg bg-[#0D1526]/90 border border-slate-700 text-white hover:bg-slate-800 flex items-center justify-center transition-colors cursor-pointer"
               >
-                {muted ? <VolumeX className="w-4 h-4 text-rose-400" /> : <Volume2 className="w-4 h-4 text-emerald-400" />}
+                {muted ? (
+                  <VolumeX className="w-4 h-4 text-rose-400" />
+                ) : (
+                  <Volume2 className="w-4 h-4 text-emerald-400" />
+                )}
               </button>
               <button
                 type="button"
                 tabIndex={-1}
-                aria-label="Pause race"
+                aria-label={isOnline ? 'Race menu' : 'Pause race'}
                 onClick={(e) => {
                   e.currentTarget.blur();
                   onPause();
                 }}
-                className="w-9 h-9 rounded-lg bg-slate-900/90 border-2 border-slate-950 text-white hover:bg-slate-800 flex items-center justify-center transition-colors cursor-pointer"
+                className="w-9 h-9 rounded-lg bg-[#0D1526]/90 border border-slate-700 text-white hover:bg-slate-800 flex items-center justify-center transition-colors cursor-pointer"
               >
                 <Pause className="w-4 h-4" />
               </button>
@@ -162,7 +224,7 @@ export function RaceHUD({
           </div>
 
           <div className="flex items-center gap-3 text-sm sm:text-base font-bold arcade-stroke-sm">
-            <span className="flex items-center gap-1 text-amber-300 font-mono-num">
+            <span className="flex items-center gap-1 text-yellow-300 font-mono-num">
               <CoinSvg className="w-5 h-5" />
               {hud.coinsInRace}
             </span>
@@ -177,11 +239,11 @@ export function RaceHUD({
       {(hud.countdownText || hud.bannerMessage) && (
         <div className="fixed inset-x-0 top-1/3 flex flex-col items-center justify-center pointer-events-none">
           {hud.countdownText ? (
-            <div className="font-display italic font-bold text-6xl sm:text-8xl text-amber-400 arcade-stroke animate-arcade-pulse">
+            <div className="font-display italic font-bold text-6xl sm:text-8xl text-yellow-400 arcade-stroke animate-arcade-pulse">
               {hud.countdownText}
             </div>
           ) : (
-            <div className="font-display italic font-bold text-2xl sm:text-4xl text-white arcade-stroke">
+            <div className="font-display italic font-bold text-2xl sm:text-4xl text-sky-300 arcade-stroke">
               {hud.bannerMessage}
             </div>
           )}
@@ -190,18 +252,18 @@ export function RaceHUD({
 
       {/* Bottom Row: Nitro Bar + Active Boosts | Mobile Touch Controls */}
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2.5 sm:gap-4">
-        {/* Bottom-Left Nitro & Hull Cluster */}
+        {/* Bottom-Left Nitro & Power-ups Cluster */}
         <div className="flex flex-col gap-1.5">
           {(hud.activeShieldMs > 0 || hud.activeMagnetMs > 0) && (
             <div className="flex items-center gap-2 text-xs font-bold">
               {hud.activeShieldMs > 0 && (
-                <span className="flex items-center gap-1 bg-cyan-950/85 text-cyan-300 px-2 py-0.5 rounded border border-cyan-500/50 font-mono-num">
+                <span className="flex items-center gap-1 bg-sky-950/90 text-sky-300 px-2 py-0.5 rounded border border-sky-400/50 font-mono-num">
                   <Shield className="w-3.5 h-3.5" />
                   {(hud.activeShieldMs / 1000).toFixed(1)}s
                 </span>
               )}
               {hud.activeMagnetMs > 0 && (
-                <span className="flex items-center gap-1 bg-rose-950/85 text-rose-300 px-2 py-0.5 rounded border border-rose-500/50 font-mono-num">
+                <span className="flex items-center gap-1 bg-orange-950/90 text-orange-300 px-2 py-0.5 rounded border border-orange-400/50 font-mono-num">
                   <Magnet className="w-3.5 h-3.5" />
                   {(hud.activeMagnetMs / 1000).toFixed(1)}s
                 </span>
@@ -220,12 +282,15 @@ export function RaceHUD({
                   {hud.nitro}%
                 </span>
               </div>
-              <div className="w-32 sm:w-44 h-3.5 sm:h-4 bg-slate-950/90 border-2 border-slate-900 rounded overflow-hidden">
+              <div className="w-32 sm:w-44 h-3.5 sm:h-4 bg-[#070B14]/90 border border-sky-500/40 rounded-md overflow-hidden">
                 <div
                   className="h-full transition-[width] duration-75"
                   style={{
                     width: `${Math.max(0, Math.min(100, hud.nitro))}%`,
-                    backgroundColor: hud.nitro > 35 ? '#EF4444' : '#F59E0B',
+                    background:
+                      hud.nitro > 35
+                        ? 'linear-gradient(90deg, #0EA5E9 0%, #38BDF8 65%, #FACC15 100%)'
+                        : '#F97316',
                   }}
                 />
               </div>
@@ -244,7 +309,7 @@ export function RaceHUD({
                 onPointerUp={() => updateTouch('left', false)}
                 onPointerLeave={() => updateTouch('left', false)}
                 onPointerCancel={() => updateTouch('left', false)}
-                className="w-13 h-13 sm:w-14 sm:h-14 rounded-xl bg-slate-900/85 border-2 border-slate-700 text-white active:bg-amber-500 active:text-slate-950 flex items-center justify-center"
+                className="w-13 h-13 sm:w-14 sm:h-14 rounded-xl bg-[#0D1526]/88 border-2 border-slate-600 text-white active:bg-sky-500 active:text-slate-950 flex items-center justify-center"
               >
                 <ChevronLeft className="w-7 h-7" />
               </button>
@@ -255,7 +320,7 @@ export function RaceHUD({
                 onPointerUp={() => updateTouch('right', false)}
                 onPointerLeave={() => updateTouch('right', false)}
                 onPointerCancel={() => updateTouch('right', false)}
-                className="w-13 h-13 sm:w-14 sm:h-14 rounded-xl bg-slate-900/85 border-2 border-slate-700 text-white active:bg-amber-500 active:text-slate-950 flex items-center justify-center"
+                className="w-13 h-13 sm:w-14 sm:h-14 rounded-xl bg-[#0D1526]/88 border-2 border-slate-600 text-white active:bg-sky-500 active:text-slate-950 flex items-center justify-center"
               >
                 <ChevronRight className="w-7 h-7" />
               </button>
@@ -269,7 +334,7 @@ export function RaceHUD({
                 onPointerUp={() => updateTouch('nitro', false)}
                 onPointerLeave={() => updateTouch('nitro', false)}
                 onPointerCancel={() => updateTouch('nitro', false)}
-                className="w-12 h-13 sm:w-13 sm:h-13 rounded-xl bg-sky-600/90 border-2 border-sky-300 text-white active:scale-95 flex items-center justify-center"
+                className="w-12 h-13 sm:w-13 sm:h-13 rounded-xl bg-sky-500/90 border-2 border-sky-200 text-slate-950 active:scale-95 flex items-center justify-center"
               >
                 <Flame className="w-5 h-5 sm:w-6 sm:h-6" />
               </button>
@@ -280,7 +345,7 @@ export function RaceHUD({
                 onPointerUp={() => updateTouch('brake', false)}
                 onPointerLeave={() => updateTouch('brake', false)}
                 onPointerCancel={() => updateTouch('brake', false)}
-                className="px-3 sm:px-4 h-13 sm:h-14 rounded-xl bg-rose-600/90 border-2 border-rose-300 text-white font-display font-bold text-xs sm:text-sm active:scale-95"
+                className="px-3 sm:px-4 h-13 sm:h-14 rounded-xl bg-orange-500/90 border-2 border-orange-200 text-slate-950 font-display font-bold text-xs sm:text-sm active:scale-95"
               >
                 BRAKE
               </button>

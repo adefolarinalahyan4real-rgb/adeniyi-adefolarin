@@ -1,6 +1,6 @@
 export type GameState = 'title' | 'playing' | 'paused' | 'gameover';
 
-export type GameMode = 'career' | 'quick' | 'timetrial' | 'championship';
+export type GameMode = 'career' | 'quick' | 'timetrial' | 'championship' | 'online';
 
 export type CarShape =
   | 'coupe'
@@ -222,6 +222,13 @@ export interface SaveData {
   activeShieldPack: number; // starting shield charges
   settings: GameSettings;
   championship: ChampionshipProgress | null;
+  profile: {
+    playerId: string;
+    displayName: string;
+    hasChosenName: boolean;
+    avatarId: string;
+    avatarColor: string;
+  };
 }
 
 export interface HudTelemetry {
@@ -240,6 +247,17 @@ export interface HudTelemetry {
   activeShieldMs: number;
   activeMagnetMs: number;
   bannerMessage: string;
+  localFinished?: boolean;
+  racerStatuses?: Array<{
+    id: string;
+    name: string;
+    position: number;
+    lap: number;
+    finished: boolean;
+    isPlayer: boolean;
+    connected: boolean;
+    color: string;
+  }>;
   minimapPoints: Array<{ x: number; y: number; isPlayer: boolean; color: string }>;
 }
 

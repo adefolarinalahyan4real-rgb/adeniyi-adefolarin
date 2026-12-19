@@ -25,15 +25,15 @@ export function ShopModal({
   const streakIdx = save.dailyReward.streak % DAILY_REWARDS.length;
 
   return (
-    <div className="fixed inset-0 z-40 bg-slate-950/85 flex items-center justify-center p-3 sm:p-6">
-      <div className="w-full max-w-4xl max-h-[92vh] bg-slate-900 border-2 border-slate-700 rounded-2xl flex flex-col overflow-hidden shadow-2xl">
-        <div className="flex items-center justify-between px-5 py-4 border-b border-slate-800">
+    <div className="fixed inset-0 z-40 bg-[#04070E]/90 flex items-center justify-center p-3 sm:p-6">
+      <div className="w-full max-w-4xl max-h-[92vh] bg-[#0D1526] border border-sky-500/35 rounded-2xl flex flex-col overflow-hidden shadow-[0_24px_80px_rgba(0,0,0,0.65)] racing-panel-in">
+        <div className="flex items-center justify-between px-5 py-4 border-b border-slate-800 bg-gradient-to-r from-yellow-500/12 via-transparent to-orange-500/10">
           <div>
-            <h2 className="font-display text-2xl font-bold text-white">RACING SHOP & DAILY REWARDS</h2>
-            <p className="text-xs text-slate-400">Unlock skins, race-start boosts, and claim daily login coins</p>
+            <h2 className="font-display text-2xl font-bold text-white tracking-wide">RACING SHOP & DAILY REWARDS</h2>
+            <p className="text-xs text-slate-300">Unlock skins, race-start boosts, and claim daily login coins</p>
           </div>
           <div className="flex items-center gap-3">
-            <span className="flex items-center gap-1.5 bg-slate-800 border border-slate-700 px-3 py-1.5 rounded-lg font-mono-num text-sm font-bold text-amber-300">
+            <span className="flex items-center gap-1.5 bg-[#070B14] border border-yellow-400/35 px-3 py-1.5 rounded-lg font-mono-num text-sm font-bold text-yellow-300">
               <CoinSvg className="w-4 h-4" />
               {save.coins.toLocaleString()}
             </span>
@@ -41,7 +41,7 @@ export function ShopModal({
               type="button"
               aria-label="Close Shop"
               onClick={onClose}
-              className="w-9 h-9 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 flex items-center justify-center cursor-pointer"
+              className="w-9 h-9 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 flex items-center justify-center cursor-pointer"
             >
               <X className="w-5 h-5" />
             </button>
@@ -160,12 +160,12 @@ export function ShopModal({
 
 export function AchievementsModal({ save, onClose }: { save: SaveData; onClose: () => void }) {
   return (
-    <div className="fixed inset-0 z-40 bg-slate-950/85 flex items-center justify-center p-3 sm:p-6">
-      <div className="w-full max-w-4xl max-h-[92vh] bg-slate-900 border-2 border-slate-700 rounded-2xl flex flex-col overflow-hidden shadow-2xl">
-        <div className="flex items-center justify-between px-5 py-4 border-b border-slate-800">
+    <div className="fixed inset-0 z-40 bg-[#04070E]/90 flex items-center justify-center p-3 sm:p-6">
+      <div className="w-full max-w-4xl max-h-[92vh] bg-[#0D1526] border border-sky-500/35 rounded-2xl flex flex-col overflow-hidden shadow-[0_24px_80px_rgba(0,0,0,0.65)] racing-panel-in">
+        <div className="flex items-center justify-between px-5 py-4 border-b border-slate-800 bg-gradient-to-r from-sky-500/12 via-transparent to-yellow-500/10">
           <div>
-            <h2 className="font-display text-2xl font-bold text-white">ACHIEVEMENTS & TROPHIES</h2>
-            <p className="text-xs text-slate-400">
+            <h2 className="font-display text-2xl font-bold text-white tracking-wide">ACHIEVEMENTS & TROPHIES</h2>
+            <p className="text-xs text-slate-300">
               Unlocked {save.achievementsClaimed.length}/{ACHIEVEMENTS.length} Achievements · {save.trophies.length} Trophies
             </p>
           </div>
@@ -173,7 +173,7 @@ export function AchievementsModal({ save, onClose }: { save: SaveData; onClose: 
             type="button"
             aria-label="Close Achievements"
             onClick={onClose}
-            className="w-9 h-9 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 flex items-center justify-center cursor-pointer"
+            className="w-9 h-9 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 flex items-center justify-center cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
@@ -246,34 +246,64 @@ export function AchievementsModal({ save, onClose }: { save: SaveData; onClose: 
 
 interface SettingsModalProps {
   settings: GameSettings;
+  playerName?: string;
+  onEditName?: () => void;
   onClose: () => void;
   onUpdate: (next: GameSettings) => void;
   onResetSave: () => void;
 }
 
-export function SettingsModal({ settings, onClose, onUpdate, onResetSave }: SettingsModalProps) {
+export function SettingsModal({
+  settings,
+  playerName,
+  onEditName,
+  onClose,
+  onUpdate,
+  onResetSave,
+}: SettingsModalProps) {
   return (
-    <div className="fixed inset-0 z-50 bg-slate-950/85 flex items-center justify-center p-4">
-      <div className="w-full max-w-md bg-slate-900 border-2 border-slate-700 rounded-2xl p-6 shadow-2xl flex flex-col gap-5">
+    <div className="fixed inset-0 z-50 bg-[#04070E]/90 flex items-center justify-center p-4">
+      <div className="w-full max-w-md bg-[#0D1526] border border-sky-500/35 rounded-2xl p-6 shadow-2xl flex flex-col gap-5 racing-panel-in">
         <div className="flex items-center justify-between">
-          <h2 className="font-display text-2xl font-bold text-white">SETTINGS</h2>
+          <h2 className="font-display text-2xl font-bold text-white tracking-wide">SETTINGS</h2>
           <button
             type="button"
             aria-label="Close Settings"
             onClick={onClose}
-            className="w-9 h-9 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 flex items-center justify-center cursor-pointer"
+            className="w-9 h-9 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 flex items-center justify-center cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
         <div className="flex flex-col gap-4">
+          {onEditName && (
+            <div className="flex items-center justify-between gap-3 p-3 rounded-xl bg-[#070B14] border border-slate-800">
+              <div className="min-w-0">
+                <div className="text-[11px] font-bold uppercase tracking-wider text-sky-400">
+                  Player Name
+                </div>
+                <div className="font-display font-bold text-white truncate">
+                  {playerName ?? 'Racer'}
+                </div>
+              </div>
+              <button
+                type="button"
+                data-testid="settings-edit-name-button"
+                onClick={onEditName}
+                className="px-3.5 py-2 rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 font-display font-bold text-xs cursor-pointer whitespace-nowrap shrink-0 transition-colors"
+              >
+                EDIT NAME
+              </button>
+            </div>
+          )}
+
           <div>
             <div className="flex items-center justify-between text-sm font-semibold mb-1.5">
               <span className="flex items-center gap-2 text-white">
                 <Volume2 className="w-4 h-4 text-sky-400" /> Sound Effects
               </span>
-              <span className="font-mono-num text-amber-300">{Math.round(settings.sfxVolume * 100)}%</span>
+              <span className="font-mono-num text-yellow-300">{Math.round(settings.sfxVolume * 100)}%</span>
             </div>
             <input
               type="range"
@@ -282,16 +312,16 @@ export function SettingsModal({ settings, onClose, onUpdate, onResetSave }: Sett
               step={0.05}
               value={settings.sfxVolume}
               onChange={(e) => onUpdate({ ...settings, sfxVolume: Number(e.target.value) })}
-              className="w-full accent-amber-500 cursor-pointer"
+              className="w-full accent-sky-500 cursor-pointer"
             />
           </div>
 
           <div>
             <div className="flex items-center justify-between text-sm font-semibold mb-1.5">
               <span className="flex items-center gap-2 text-white">
-                <Volume2 className="w-4 h-4 text-emerald-400" /> Music Volume
+                <Volume2 className="w-4 h-4 text-orange-400" /> Music Volume
               </span>
-              <span className="font-mono-num text-amber-300">{Math.round(settings.musicVolume * 100)}%</span>
+              <span className="font-mono-num text-yellow-300">{Math.round(settings.musicVolume * 100)}%</span>
             </div>
             <input
               type="range"
@@ -300,7 +330,7 @@ export function SettingsModal({ settings, onClose, onUpdate, onResetSave }: Sett
               step={0.05}
               value={settings.musicVolume}
               onChange={(e) => onUpdate({ ...settings, musicVolume: Number(e.target.value) })}
-              className="w-full accent-emerald-500 cursor-pointer"
+              className="w-full accent-orange-500 cursor-pointer"
             />
           </div>
 
@@ -326,7 +356,7 @@ export function SettingsModal({ settings, onClose, onUpdate, onResetSave }: Sett
                   type="button"
                   onClick={() => onUpdate({ ...settings, touchControls: m })}
                   className={`px-2.5 py-1 rounded text-xs font-bold uppercase cursor-pointer ${
-                    settings.touchControls === m ? 'bg-amber-500 text-slate-950' : 'bg-slate-800 text-slate-300'
+                    settings.touchControls === m ? 'bg-sky-500 text-slate-950' : 'bg-slate-800 text-slate-300'
                   }`}
                 >
                   {m}
@@ -348,7 +378,7 @@ export function SettingsModal({ settings, onClose, onUpdate, onResetSave }: Sett
           <button
             type="button"
             onClick={onClose}
-            className="px-5 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-display font-bold text-sm cursor-pointer"
+            className="px-5 py-2 rounded-lg bg-gradient-to-r from-sky-500 to-blue-500 hover:from-sky-400 hover:to-blue-400 text-slate-950 font-display font-bold text-sm cursor-pointer"
           >
             DONE
           </button>

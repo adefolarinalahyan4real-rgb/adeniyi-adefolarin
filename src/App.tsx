@@ -1,12 +1,17 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CareerModal } from './components/CareerModal';
 import { GarageModal } from './components/GarageModal';
-import { QuickRaceModal, TimeTrialModal, ChampionshipModal } from './components/ModeModals';
+import { LeaderboardModal } from './components/LeaderboardModal';
+import { ChampionshipModal, QuickRaceModal, TimeTrialModal } from './components/ModeModals';
+import { OnlineLobbyModal } from './components/OnlineLobbyModal';
+import { ProfileModal } from './components/ProfileModal';
 import { RaceHUD } from './components/RaceHUD';
-import { PauseModal, RaceResultModal } from './components/RaceOverlays';
+import { MultiplayerResultModal, PauseModal, RaceResultModal } from './components/RaceOverlays';
 import { AchievementsModal, SettingsModal, ShopModal } from './components/ShopAndExtrasModal';
 import { MenuModalId, TitleScreen } from './components/TitleScreen';
+import { WaitingRoomModal } from './components/WaitingRoomModal';
 import { soundEngine } from './game/audio/soundEngine';
+import { getCarById } from './game/data/cars';
 import { CHAMPIONSHIPS, LEVELS } from './game/data/levels';
 import { CarControlInput } from './game/logic/physics';
 import {
@@ -20,7 +25,12 @@ import {
   purchaseSkin,
   upgradeCarPart,
 } from './game/logic/storage';
-import { PhaserCanvas } from './game/phaser/PhaserCanvas';
+import {
+  type ClientProfilePayload,
+  type ConnectionStatus,
+  multiplayerClient,
+} from './game/multiplayer/socketClient';
+import { PhaserCanvas, type RaceSceneApi } from './game/phaser/PhaserCanvas';
 import {
   CarSkinId,
   CarUpgrades,
@@ -31,6 +41,14 @@ import {
   RaceResult,
   SaveData,
 } from './game/types';
+import type {
+  ClientCarSyncPayload,
+  LeaderboardEntry,
+  MultiplayerRaceResultView,
+  PublicRoomSummary,
+  RoomSettings,
+  RoomStateView,
+} from './shared/multiplayer';
 
 const INITIAL_HUD: HudTelemetry = {
   countdownText: '3',
@@ -55,27 +73,61 @@ function getTodayDateString(): string {
   return new Date().toISOString().slice(0, 10);
 }
 
+function buildClientProfile(save: SaveData): ClientProfilePayload {
+  const car = getCarById(save.selectedCarId);
+  return {
+    playerId: save.profile.playerId,
+    displayName: save.profile.displayName,
+    avatarId: save.profile.avatarId,
+    avatarColor: save.profile.avatarColor,
+    carId: car.id,
+    carColor: save.carColors[car.id] ?? car.defaultColor,
+    carSkin: save.carSkins[car.id] ?? 'solid',
+  };
+}
+
 export default function App() {
   const [save, setSave] = useState<SaveData>(() => loadSaveData());
   const [gameState, setGameState] = useState<GameState>('title');
-  const [activeModal, setActiveModal] = useState<MenuModalId>(null);
+  const [activeModal, setActiveModal] = useState<MenuModalId>(() => {
+    if (typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('autostart') === '1') return null;
+    }
+    const loaded = loadSaveData();
+    return loaded.profile.hasChosenName ? null : 'profile';
+  });
   const [showPauseSettings, setShowPauseSettings] = useState(false);
 
   const [hud, setHud] = useState<HudTelemetry>(INITIAL_HUD);
   const [activeConfig, setActiveConfig] = useState<RaceConfig | null>(null);
   const [raceResult, setRaceResult] = useState<RaceResult | null>(null);
+
+  // Real Online Multiplayer State
+  const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>('disconnected');
+  const [publicRooms, setPublicRooms] = useState<PublicRoomSummary[]>([]);
+  const [activeRoom, setActiveRoom] = useState<RoomStateView | null>(null);
+  const [mpResults, setMpResults] = useState<MultiplayerRaceResultView | null>(null);
+  const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>([]);
+  const [leaderboardLoading, setLeaderboardLoading] = useState(false);
+
   const [isMobileViewport, setIsMobileViewport] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth < 768 || 'ontouchstart' in window : false
   );
 
-  const sceneApiRef = useRef<{
-    startRace: (config: RaceConfig, save: SaveData) => void;
-    startAttract: () => void;
-    setPaused: (paused: boolean) => void;
-    setTouchInput: (input: CarControlInput) => void;
-  } | null>(null);
-
+  const sceneApiRef = useRef<RaceSceneApi | null>(null);
   const latestHudRef = useRef<HudTelemetry>(INITIAL_HUD);
+  const saveRef = useRef<SaveData>(save);
+  saveRef.current = save;
+  const gameStateRef = useRef<GameState>(gameState);
+  gameStateRef.current = gameState;
+  const activeConfigRef = useRef<RaceConfig | null>(activeConfig);
+  activeConfigRef.current = activeConfig;
+  const activeRoomRef = useRef<RoomStateView | null>(activeRoom);
+  activeRoomRef.current = activeRoom;
+  const lastRewardedRoomRaceRef = useRef<string | null>(null);
+
+  const clientProfile = useMemo(() => buildClientProfile(save), [save]);
 
   const updateSave = useCallback((updater: (prev: SaveData) => SaveData) => {
     setSave((prev) => {
@@ -94,6 +146,13 @@ export default function App() {
     soundEngine.updateSettings(save.settings);
   }, [save.settings]);
 
+  // Sync profile changes to multiplayer server when connected
+  useEffect(() => {
+    if (connectionStatus === 'connected') {
+      multiplayerClient.updateProfile(clientProfile);
+    }
+  }, [clientProfile, connectionStatus]);
+
   useEffect(() => {
     const onResize = () => {
       setIsMobileViewport(window.innerWidth < 768 || 'ontouchstart' in window);
@@ -102,6 +161,134 @@ export default function App() {
     return () => window.removeEventListener('resize', onResize);
   }, []);
 
+  // Subscribe to Socket.IO multiplayer events
+  useEffect(() => {
+    const unsubscribe = multiplayerClient.subscribe({
+      onStatusChange: (status) => {
+        setConnectionStatus(status);
+      },
+      onPublicRooms: (rooms) => {
+        setPublicRooms(rooms);
+      },
+      onRoomState: (room) => {
+        setActiveRoom(room);
+        // If room returned to waiting lobby while we were viewing multiplayer results or racing
+        if (room.status === 'waiting') {
+          if (activeConfigRef.current?.mode === 'online' && gameStateRef.current !== 'title') {
+            sceneApiRef.current?.stopMultiplayerRace();
+            soundEngine.stopEngine();
+            soundEngine.stopMusic();
+            setMpResults(null);
+            setActiveConfig(null);
+            setGameState('title');
+            sceneApiRef.current?.startAttract();
+          }
+          setActiveModal((prev) => (prev === 'profile' || prev === 'settings' ? prev : 'online'));
+        }
+      },
+      onRaceCountdown: ({ room, serverTime }) => {
+        const currentSave = saveRef.current;
+        const offsetMs = serverTime - Date.now();
+        const cfg: RaceConfig = {
+          mode: 'online',
+          trackId: room.settings.trackId,
+          laps: room.settings.laps,
+          aiCount: 0,
+          aiDifficulty: 1,
+          rewardCoins: 180 + room.settings.laps * 40,
+        };
+        setActiveRoom(room);
+        setMpResults(null);
+        setRaceResult(null);
+        setActiveModal(null);
+        setShowPauseSettings(false);
+        setActiveConfig(cfg);
+        setHud(INITIAL_HUD);
+        setGameState('playing');
+        sceneApiRef.current?.startMultiplayerRace(room, currentSave.profile.playerId, currentSave, offsetMs);
+      },
+      onRaceSnapshot: (snapshot) => {
+        if (gameStateRef.current === 'playing' || gameStateRef.current === 'paused') {
+          sceneApiRef.current?.applyMultiplayerSnapshot(snapshot);
+        }
+      },
+      onRaceResults: (results) => {
+        sceneApiRef.current?.stopMultiplayerRace();
+        soundEngine.stopEngine();
+        soundEngine.stopMusic();
+        setShowPauseSettings(false);
+        setMpResults(results);
+        setGameState('gameover');
+
+        // Award real local coins/stats strictly once per finished online race
+        const rewardKey = `${results.roomCode}:${results.finishedAt}`;
+        if (lastRewardedRoomRaceRef.current !== rewardKey) {
+          lastRewardedRoomRaceRef.current = rewardKey;
+          const myId = saveRef.current.profile.playerId;
+          const myRow = results.standings.find((s) => s.playerId === myId);
+          if (myRow && myRow.finished) {
+            const won = results.winnerPlayerId === myId;
+            const bonus = won ? 150 : myRow.position === 2 ? 90 : myRow.position === 3 ? 60 : 35;
+            updateSave((prev) => ({
+              ...prev,
+              coins: prev.coins + bonus + latestHudRef.current.coinsInRace,
+              stats: {
+                ...prev.stats,
+                racesCompleted: prev.stats.racesCompleted + 1,
+                racesWon: prev.stats.racesWon + (won ? 1 : 0),
+                coinsCollectedTotal:
+                  prev.stats.coinsCollectedTotal + latestHudRef.current.coinsInRace,
+                nitroUsedTotal: prev.stats.nitroUsedTotal + latestHudRef.current.nitroUses,
+              },
+            }));
+          }
+        }
+      },
+      onLeaderboardUpdated: (entries) => {
+        setLeaderboard(entries);
+      },
+    });
+
+    return () => {
+      unsubscribe();
+    };
+  }, [updateSave]);
+
+  const ensureSocketConnected = useCallback(() => {
+    multiplayerClient.connect(buildClientProfile(saveRef.current));
+  }, []);
+
+  const refreshLeaderboard = useCallback(async () => {
+    ensureSocketConnected();
+    setLeaderboardLoading(true);
+    const res = await multiplayerClient.fetchLeaderboard();
+    setLeaderboardLoading(false);
+    if (res.ok && res.data) {
+      setLeaderboard(res.data);
+    } else {
+      // Fallback HTTP fetch if socket is still handshaking
+      try {
+        const httpRes = await fetch('/api/multiplayer/leaderboard');
+        if (httpRes.ok) {
+          const payload = (await httpRes.json()) as { entries?: LeaderboardEntry[] } | LeaderboardEntry[];
+          const rows = Array.isArray(payload) ? payload : (payload.entries ?? []);
+          setLeaderboard(rows);
+        }
+      } catch {
+        // Ignore transient network errors
+      }
+    }
+  }, [ensureSocketConnected]);
+
+  const handleOpenOnline = useCallback(() => {
+    soundEngine.playUiClick();
+    ensureSocketConnected();
+    setActiveModal('online');
+    void multiplayerClient.fetchPublicRooms().then((res) => {
+      if (res.ok && res.data) setPublicRooms(res.data);
+    });
+  }, [ensureSocketConnected]);
+
   const startRace = useCallback(
     (config: RaceConfig) => {
       soundEngine.playUiClick();
@@ -109,7 +296,7 @@ export default function App() {
         document.activeElement.blur();
       }
 
-      // Consume starting nitro/shield packs when launching a race
+      // Consume starting nitro/shield packs when launching a solo race
       let raceSaveSnapshot = save;
       if (save.activeNitroPack > 0 || save.activeShieldPack > 0) {
         const nextSave = {
@@ -119,11 +306,12 @@ export default function App() {
         };
         setSave(nextSave);
         persistSaveData(nextSave);
-        raceSaveSnapshot = save; // scene uses pre-consumed flags on spawn
+        raceSaveSnapshot = save;
       }
 
       setActiveModal(null);
       setRaceResult(null);
+      setMpResults(null);
       setShowPauseSettings(false);
       setActiveConfig(config);
       setHud(INITIAL_HUD);
@@ -134,7 +322,6 @@ export default function App() {
   );
 
   const handlePlayNow = useCallback(() => {
-    // Launch next uncompleted career level (or Level 1)
     const nextLvl =
       LEVELS.find((l) => l.worldIndex <= save.unlockedWorld && !save.completedLevels.includes(l.id)) ??
       LEVELS[0];
@@ -150,25 +337,20 @@ export default function App() {
     });
   }, [save.completedLevels, save.unlockedWorld, startRace]);
 
-  // Enter/Space start handshake on Title Screen
+  // Enter/Space start handshake on Title Screen when no modal is open
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (gameState === 'title' && !activeModal && (e.code === 'Enter' || e.code === 'Space')) {
+      if (gameState === 'title' && !activeModal && !activeRoom && (e.code === 'Enter' || e.code === 'Space')) {
         e.preventDefault();
         handlePlayNow();
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [gameState, activeModal, handlePlayNow]);
+  }, [gameState, activeModal, activeRoom, handlePlayNow]);
 
   const handleSceneReady = useCallback(
-    (api: {
-      startRace: (config: RaceConfig, save: SaveData) => void;
-      startAttract: () => void;
-      setPaused: (paused: boolean) => void;
-      setTouchInput: (input: CarControlInput) => void;
-    }) => {
+    (api: RaceSceneApi) => {
       sceneApiRef.current = api;
       const params = new URLSearchParams(window.location.search);
       if (params.get('autostart') === '1') {
@@ -183,12 +365,13 @@ export default function App() {
           objective: lvl.objective,
           rewardCoins: lvl.rewardCoins,
         };
+        setActiveModal(null);
         setActiveConfig(cfg);
         setGameState('playing');
-        api.startRace(cfg, save);
+        api.startRace(cfg, saveRef.current);
       }
     },
-    [save]
+    []
   );
 
   const handleHudUpdate = useCallback((nextHud: HudTelemetry) => {
@@ -196,8 +379,13 @@ export default function App() {
     setHud(nextHud);
   }, []);
 
+  const handleMultiplayerStateEmit = useCallback((payload: ClientCarSyncPayload) => {
+    multiplayerClient.emitCarState(payload);
+  }, []);
+
   const handleRaceFinish = useCallback(
     (result: RaceResult) => {
+      if (activeConfigRef.current?.mode === 'online') return;
       setRaceResult(result);
       setGameState('gameover');
       updateSave((prev) =>
@@ -213,33 +401,74 @@ export default function App() {
 
   const handlePauseRequested = useCallback(() => {
     if (gameState !== 'playing') return;
-    sceneApiRef.current?.setPaused(true);
+    const isOnline = activeConfigRef.current?.mode === 'online';
+    if (!isOnline) {
+      sceneApiRef.current?.setPaused(true);
+    }
     setGameState('paused');
   }, [gameState]);
 
   const handleResume = () => {
     soundEngine.playUiClick();
     setShowPauseSettings(false);
-    sceneApiRef.current?.setPaused(false);
-    soundEngine.startEngine();
+    if (activeConfigRef.current?.mode !== 'online') {
+      sceneApiRef.current?.setPaused(false);
+      soundEngine.startEngine();
+    }
     setGameState('playing');
   };
 
   const handleRestartRace = () => {
-    if (!activeConfig) return;
+    if (!activeConfig || activeConfig.mode === 'online') return;
     startRace(activeConfig);
   };
 
-  const handleReturnMainMenu = () => {
+  const handleReturnMainMenu = useCallback(async () => {
     soundEngine.playUiClick();
+    const wasOnline = activeConfigRef.current?.mode === 'online' || activeRoomRef.current !== null;
+    if (wasOnline && activeRoomRef.current) {
+      await multiplayerClient.leaveRoom();
+      setActiveRoom(null);
+    }
+    sceneApiRef.current?.stopMultiplayerRace();
     soundEngine.stopEngine();
     soundEngine.stopMusic();
     setShowPauseSettings(false);
     setRaceResult(null);
+    setMpResults(null);
+    setActiveConfig(null);
+    setActiveModal(null);
+    setGameState('title');
+    sceneApiRef.current?.startAttract();
+  }, []);
+
+  const handleReturnToLobby = useCallback(async () => {
+    soundEngine.playUiClick();
+    sceneApiRef.current?.stopMultiplayerRace();
+    soundEngine.stopEngine();
+    soundEngine.stopMusic();
+    setMpResults(null);
     setActiveConfig(null);
     setGameState('title');
     sceneApiRef.current?.startAttract();
-  };
+    const res = await multiplayerClient.returnToLobby();
+    if (res.ok && res.data) {
+      setActiveRoom(res.data);
+      setActiveModal('online');
+    } else {
+      setActiveRoom(null);
+      setActiveModal('online');
+    }
+  }, []);
+
+  const handlePlayAgainOnline = useCallback(async () => {
+    soundEngine.playUiClick();
+    await handleReturnToLobby();
+    const room = activeRoomRef.current;
+    if (room && room.hostPlayerId !== saveRef.current.profile.playerId) {
+      void multiplayerClient.setReady(true);
+    }
+  }, [handleReturnToLobby]);
 
   const handleStartChampionship = (cupId: string) => {
     const cup = CHAMPIONSHIPS.find((c) => c.id === cupId);
@@ -315,14 +544,16 @@ export default function App() {
   const showTouchControls =
     save.settings.touchControls === 'always' ||
     (save.settings.touchControls === 'auto' && isMobileViewport);
+  const isOnlineRace = activeConfig?.mode === 'online';
 
   return (
-    <main className="relative w-full h-full overflow-hidden bg-slate-950">
+    <main className="relative w-full h-full overflow-hidden bg-[#070b14]">
       {/* Isolated Phaser 3 HTML Canvas */}
       <PhaserCanvas
         onHudUpdate={handleHudUpdate}
         onRaceFinish={handleRaceFinish}
         onPauseRequested={handlePauseRequested}
+        onMultiplayerStateEmit={handleMultiplayerStateEmit}
         onSceneReady={handleSceneReady}
       />
 
@@ -331,9 +562,18 @@ export default function App() {
         <TitleScreen
           save={save}
           dailyAvailable={dailyAvailable}
+          connectionStatus={connectionStatus}
+          onPlayOnline={handleOpenOnline}
           onPlayNow={handlePlayNow}
           onOpenModal={(m) => {
             soundEngine.playUiClick();
+            if (m === 'leaderboard') {
+              void refreshLeaderboard();
+            }
+            if (m === 'online') {
+              handleOpenOnline();
+              return;
+            }
             setActiveModal(m);
           }}
           onToggleMute={() =>
@@ -352,6 +592,8 @@ export default function App() {
           trackId={activeConfig.trackId}
           muted={save.settings.muted}
           showTouchControls={showTouchControls}
+          isOnline={isOnlineRace}
+          connectionStatus={connectionStatus}
           objectiveLabel={activeConfig.objective?.description}
           onToggleMute={() =>
             updateSave((prev) => ({
@@ -364,29 +606,136 @@ export default function App() {
         />
       )}
 
-      {/* Pause Modal */}
+      {/* Pause / Online Race Menu Modal */}
       {gameState === 'paused' && !showPauseSettings && (
         <PauseModal
+          isOnline={isOnlineRace}
           onResume={handleResume}
           onRestart={handleRestartRace}
           onSettings={() => setShowPauseSettings(true)}
-          onMainMenu={handleReturnMainMenu}
+          onMainMenu={() => void handleReturnMainMenu()}
         />
       )}
 
-      {/* Race Complete / Victory / Defeat Modal */}
-      {gameState === 'gameover' && raceResult && (
+      {/* Solo Race Complete Modal */}
+      {gameState === 'gameover' && raceResult && !mpResults && (
         <RaceResultModal
           result={raceResult}
           hasNextRace={nextRaceInfo.hasNext}
           nextRaceLabel={nextRaceInfo.label}
           onNextRace={nextRaceInfo.launch}
           onRestart={handleRestartRace}
-          onMainMenu={handleReturnMainMenu}
+          onMainMenu={() => void handleReturnMainMenu()}
         />
       )}
 
-      {/* Menu Sub-Modals */}
+      {/* Online Multiplayer Race Results Modal */}
+      {gameState === 'gameover' && mpResults && (
+        <MultiplayerResultModal
+          results={mpResults}
+          localPlayerId={save.profile.playerId}
+          onPlayAgain={() => void handlePlayAgainOnline()}
+          onReturnToLobby={() => void handleReturnToLobby()}
+          onMainMenu={() => void handleReturnMainMenu()}
+        />
+      )}
+
+      {/* Waiting Room Modal (when joined to an online room in waiting status) */}
+      {gameState === 'title' && activeRoom && activeRoom.status === 'waiting' && activeModal === 'online' && (
+        <WaitingRoomModal
+          room={activeRoom}
+          localPlayerId={save.profile.playerId}
+          onToggleReady={(ready) => multiplayerClient.setReady(ready)}
+          onUpdateSettings={(settings) => multiplayerClient.updateRoomSettings(settings)}
+          onStartRace={() => multiplayerClient.startRace()}
+          onLeaveRoom={async () => {
+            soundEngine.playUiClick();
+            await multiplayerClient.leaveRoom();
+            setActiveRoom(null);
+            void multiplayerClient.fetchPublicRooms().then((r) => {
+              if (r.ok && r.data) setPublicRooms(r.data);
+            });
+          }}
+        />
+      )}
+
+      {/* Online Lobby Modal (Create / Join / Quick Match / Public Rooms) */}
+      {gameState === 'title' && activeModal === 'online' && !activeRoom && (
+        <OnlineLobbyModal
+          save={save}
+          connectionStatus={connectionStatus}
+          publicRooms={publicRooms}
+          onClose={() => setActiveModal(null)}
+          onEditProfile={() => setActiveModal('profile')}
+          onRetryConnect={ensureSocketConnected}
+          onRefreshRooms={() => {
+            void multiplayerClient.fetchPublicRooms().then((r) => {
+              if (r.ok && r.data) setPublicRooms(r.data);
+            });
+          }}
+          onCreateRoom={async (settings: Partial<RoomSettings>) => {
+            const res = await multiplayerClient.createRoom(buildClientProfile(saveRef.current), settings);
+            if (res.ok && res.data) {
+              setActiveRoom(res.data);
+              return { ok: true };
+            }
+            return { ok: false, error: res.error };
+          }}
+          onJoinRoom={async (code: string) => {
+            const res = await multiplayerClient.joinRoom(buildClientProfile(saveRef.current), code);
+            if (res.ok && res.data) {
+              setActiveRoom(res.data.room);
+              return { ok: true };
+            }
+            return { ok: false, error: res.error };
+          }}
+          onQuickMatch={async () => {
+            const res = await multiplayerClient.quickMatch(buildClientProfile(saveRef.current));
+            if (res.ok && res.data) {
+              setActiveRoom(res.data.room);
+              return { ok: true };
+            }
+            return { ok: false, error: res.error };
+          }}
+        />
+      )}
+
+      {/* Player Profile / First-Visit Name Selection Modal */}
+      {activeModal === 'profile' && (
+        <ProfileModal
+          save={save}
+          isFirstVisit={!save.profile.hasChosenName}
+          onClose={() => setActiveModal(null)}
+          onSaveProfile={({ displayName, avatarId, avatarColor }) => {
+            soundEngine.playUiClick();
+            updateSave((prev) => ({
+              ...prev,
+              profile: {
+                ...prev.profile,
+                displayName,
+                avatarId,
+                avatarColor,
+                hasChosenName: true,
+              },
+            }));
+            setActiveModal(null);
+          }}
+        />
+      )}
+
+      {/* Online Leaderboard Modal */}
+      {activeModal === 'leaderboard' && (
+        <LeaderboardModal
+          entries={leaderboard}
+          localPlayerId={save.profile.playerId}
+          connectionStatus={connectionStatus}
+          loading={leaderboardLoading}
+          onRefresh={() => void refreshLeaderboard()}
+          onClose={() => setActiveModal(null)}
+        />
+      )}
+
+      {/* Solo Mode Modals */}
       {activeModal === 'career' && (
         <CareerModal
           save={save}
@@ -486,6 +835,15 @@ export default function App() {
       {(activeModal === 'settings' || showPauseSettings) && (
         <SettingsModal
           settings={save.settings}
+          playerName={save.profile.displayName}
+          onEditName={
+            gameState === 'title'
+              ? () => {
+                  setShowPauseSettings(false);
+                  setActiveModal('profile');
+                }
+              : undefined
+          }
           onClose={() => {
             setActiveModal(null);
             setShowPauseSettings(false);
@@ -497,7 +855,7 @@ export default function App() {
             const fresh = createInitialSaveData();
             persistSaveData(fresh);
             setSave(fresh);
-            setActiveModal(null);
+            setActiveModal('profile');
           }}
         />
       )}

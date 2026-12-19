@@ -20,18 +20,18 @@ export function QuickRaceModal({ onClose, onStartRace }: QuickRaceModalProps) {
   const selectedTrack = getTrackById(trackId);
 
   return (
-    <div className="fixed inset-0 z-40 bg-slate-950/85 flex items-center justify-center p-3 sm:p-6">
-      <div className="w-full max-w-4xl max-h-[92vh] bg-slate-900 border-2 border-slate-700 rounded-2xl flex flex-col overflow-hidden shadow-2xl">
-        <div className="flex items-center justify-between px-5 py-4 border-b border-slate-800">
+    <div className="fixed inset-0 z-40 bg-[#04070E]/90 flex items-center justify-center p-3 sm:p-6">
+      <div className="w-full max-w-4xl max-h-[92vh] bg-[#0D1526] border border-sky-500/35 rounded-2xl flex flex-col overflow-hidden shadow-[0_24px_80px_rgba(0,0,0,0.65)] racing-panel-in">
+        <div className="flex items-center justify-between px-5 py-4 border-b border-slate-800 bg-gradient-to-r from-orange-500/15 via-transparent to-sky-500/10">
           <div>
-            <h2 className="font-display text-2xl font-bold text-white">QUICK RACE</h2>
-            <p className="text-xs text-slate-400">Pick any of the 10 tracks, AI opponents, and lap count</p>
+            <h2 className="font-display text-2xl font-bold text-white tracking-wide">QUICK RACE</h2>
+            <p className="text-xs text-slate-300">Pick any of the 10 tracks, AI opponents, and lap count</p>
           </div>
           <button
             type="button"
             aria-label="Close Quick Race"
             onClick={onClose}
-            className="w-9 h-9 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 flex items-center justify-center cursor-pointer"
+            className="w-9 h-9 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 flex items-center justify-center cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
@@ -172,18 +172,18 @@ export function TimeTrialModal({ save, onClose, onStartRace }: TimeTrialModalPro
   const [laps, setLaps] = useState(2);
 
   return (
-    <div className="fixed inset-0 z-40 bg-slate-950/85 flex items-center justify-center p-3 sm:p-6">
-      <div className="w-full max-w-4xl max-h-[92vh] bg-slate-900 border-2 border-slate-700 rounded-2xl flex flex-col overflow-hidden shadow-2xl">
-        <div className="flex items-center justify-between px-5 py-4 border-b border-slate-800">
+    <div className="fixed inset-0 z-40 bg-[#04070E]/90 flex items-center justify-center p-3 sm:p-6">
+      <div className="w-full max-w-4xl max-h-[92vh] bg-[#0D1526] border border-sky-500/35 rounded-2xl flex flex-col overflow-hidden shadow-[0_24px_80px_rgba(0,0,0,0.65)] racing-panel-in">
+        <div className="flex items-center justify-between px-5 py-4 border-b border-slate-800 bg-gradient-to-r from-emerald-500/12 via-transparent to-sky-500/10">
           <div>
-            <h2 className="font-display text-2xl font-bold text-white">TIME TRIAL</h2>
-            <p className="text-xs text-slate-400">Solo hot-lap challenge — set the fastest track records</p>
+            <h2 className="font-display text-2xl font-bold text-white tracking-wide">TIME TRIAL</h2>
+            <p className="text-xs text-slate-300">Solo hot-lap challenge — set the fastest track records</p>
           </div>
           <button
             type="button"
             aria-label="Close Time Trial"
             onClick={onClose}
-            className="w-9 h-9 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 flex items-center justify-center cursor-pointer"
+            className="w-9 h-9 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 flex items-center justify-center cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
@@ -279,18 +279,18 @@ export function ChampionshipModal({
   const activeCup = activeChamp ? CHAMPIONSHIPS.find((c) => c.id === activeChamp.cupId) : null;
 
   return (
-    <div className="fixed inset-0 z-40 bg-slate-950/85 flex items-center justify-center p-3 sm:p-6">
-      <div className="w-full max-w-4xl max-h-[92vh] bg-slate-900 border-2 border-slate-700 rounded-2xl flex flex-col overflow-hidden shadow-2xl">
-        <div className="flex items-center justify-between px-5 py-4 border-b border-slate-800">
+    <div className="fixed inset-0 z-40 bg-[#04070E]/90 flex items-center justify-center p-3 sm:p-6">
+      <div className="w-full max-w-4xl max-h-[92vh] bg-[#0D1526] border border-sky-500/35 rounded-2xl flex flex-col overflow-hidden shadow-[0_24px_80px_rgba(0,0,0,0.65)] racing-panel-in">
+        <div className="flex items-center justify-between px-5 py-4 border-b border-slate-800 bg-gradient-to-r from-orange-500/15 via-transparent to-yellow-500/10">
           <div>
-            <h2 className="font-display text-2xl font-bold text-white">CHAMPIONSHIP MODE</h2>
-            <p className="text-xs text-slate-400">Multi-round points cups — win the series trophy & grand prize</p>
+            <h2 className="font-display text-2xl font-bold text-white tracking-wide">CHAMPIONSHIP MODE</h2>
+            <p className="text-xs text-slate-300">Multi-round points cups — win the series trophy & grand prize</p>
           </div>
           <button
             type="button"
             aria-label="Close Championship"
             onClick={onClose}
-            className="w-9 h-9 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 flex items-center justify-center cursor-pointer"
+            className="w-9 h-9 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 flex items-center justify-center cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>

@@ -2,6 +2,14 @@ import { ACHIEVEMENTS, CAR_SKINS, DAILY_REWARDS } from '../data/achievements';
 import { CARS, getCarById, getUpgradeCost } from '../data/cars';
 import { CHAMPIONSHIPS, getLevelById } from '../data/levels';
 import {
+  AVATAR_OPTIONS,
+  generateGuestPlayerId,
+  sanitizeAvatarId,
+  sanitizeHexColor,
+  sanitizePlayerId,
+  sanitizePlayerName,
+} from '../../shared/multiplayer';
+import {
   CarSkinId,
   CarUpgrades,
   ChampionshipProgress,
@@ -62,6 +70,13 @@ export function createInitialSaveData(): SaveData {
       touchControls: 'auto',
     },
     championship: null,
+    profile: {
+      playerId: generateGuestPlayerId(),
+      displayName: `Racer${Math.floor(100 + Math.random() * 899)}`,
+      hasChosenName: false,
+      avatarId: AVATAR_OPTIONS[0].id,
+      avatarColor: AVATAR_OPTIONS[0].defaultColor,
+    },
   };
 }
 
@@ -69,9 +84,16 @@ export function loadSaveData(): SaveData {
   const fallback = createInitialSaveData();
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return fallback;
+    if (!raw) {
+      // Persist immediately so guest playerId stays stable across reloads
+      persistSaveData(fallback);
+      return fallback;
+    }
     const parsed = JSON.parse(raw) as Partial<SaveData>;
-    return {
+    const rawProfile = parsed.profile;
+    const validId = sanitizePlayerId(rawProfile?.playerId) ?? fallback.profile.playerId;
+    const nameRes = sanitizePlayerName(rawProfile?.displayName);
+    const merged: SaveData = {
       ...fallback,
       ...parsed,
       carColors: { ...fallback.carColors, ...(parsed.carColors ?? {}) },
@@ -80,7 +102,15 @@ export function loadSaveData(): SaveData {
       stats: { ...fallback.stats, ...(parsed.stats ?? {}) },
       dailyReward: { ...fallback.dailyReward, ...(parsed.dailyReward ?? {}) },
       settings: { ...fallback.settings, ...(parsed.settings ?? {}) },
+      profile: {
+        playerId: validId,
+        displayName: nameRes.valid ? nameRes.name : fallback.profile.displayName,
+        hasChosenName: Boolean(rawProfile?.hasChosenName && nameRes.valid),
+        avatarId: sanitizeAvatarId(rawProfile?.avatarId),
+        avatarColor: sanitizeHexColor(rawProfile?.avatarColor, fallback.profile.avatarColor),
+      },
     };
+    return merged;
   } catch {
     return fallback;
   }
