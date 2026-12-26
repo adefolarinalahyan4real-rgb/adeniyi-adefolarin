@@ -676,3 +676,43 @@ export function evaluateRaceOutcome(input: RaceEvaluationInput): {
     firstPlaceBonus,
   };
 }
+
+export function rewindCarAlongTrack(
+  state: CarPhysicsState,
+  geometry: TrackGeometry,
+  stepsBack = 5
+): {
+  nextState: CarPhysicsState;
+  sampleIndex: number;
+  trackDist: number;
+} {
+  const { samples, roadWidth } = geometry;
+  const n = samples.length;
+  const proj = projectPointToTrack(state.x, state.y, geometry);
+  const safeSteps = Math.max(1, Math.floor(stepsBack));
+  const targetIdx = ((proj.sampleIndex - safeSteps) % n + n) % n;
+  const s = samples[targetIdx];
+  const maxLateral = roadWidth * 0.32;
+  const clampedOffset = Math.max(-maxLateral, Math.min(maxLateral, proj.signedOffset));
+
+  return {
+    nextState: {
+      ...state,
+      x: s.x + s.nx * clampedOffset,
+      y: s.y + s.ny * clampedOffset,
+      vx: 0,
+      vy: 0,
+      angle: s.angle,
+      speed: 0,
+      isNitroActive: false,
+      isDrifting: false,
+      isSpinning: false,
+      spinElapsed: 0,
+      spinStartAngle: s.angle,
+      spinTargetAngle: s.angle,
+    },
+    sampleIndex: targetIdx,
+    trackDist: s.distFromStart,
+  };
+}
+

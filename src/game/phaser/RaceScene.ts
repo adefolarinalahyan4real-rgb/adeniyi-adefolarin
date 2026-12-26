@@ -11,6 +11,7 @@ import {
   EffectiveCarStats,
   evaluateRaceOutcome,
   projectPointToTrack,
+  rewindCarAlongTrack,
   stepCarKinematics,
   stepFinishedCarPark,
   stepRaceLapProgress,
@@ -1583,10 +1584,10 @@ export class RaceScene extends Phaser.Scene {
         if (item.kind === 'hazard' && racer.physics.jumpTimer <= 0) {
           if (racer.physics.shieldTimer > 0) {
             racer.physics.shieldTimer = 0;
-            if (item.type === 'barrel') {
+            if (item.type === 'barrel' || item.type === 'rock_hazard') {
               item.active = false;
               item.sprite.setVisible(false);
-              item.respawnTimer = 8;
+              item.respawnTimer = item.type === 'rock_hazard' ? 6 : 8;
             }
             if (racer.isPlayer) {
               soundEngine.playCollision(false);
@@ -1618,8 +1619,64 @@ export class RaceScene extends Phaser.Scene {
                 this.bannerTimer = 0.9;
               }
             }
+          } else if (item.type === 'rock_hazard') {
+            // Stone disappears and respawns after 6s, pushing any racer back 5 steps
+            item.active = false;
+            item.sprite.setVisible(false);
+            item.respawnTimer = 6;
+            this.sparkEmitter.emitParticleAt(item.sprite.x, item.sprite.y, 20);
+            this.smokeEmitter.emitParticleAt(item.sprite.x, item.sprite.y, 8);
+
+            const rewound = rewindCarAlongTrack(racer.physics, this.geometry, 5);
+            racer.physics = rewound.nextState;
+            racer.physics.health = Math.max(15, racer.physics.health - 18);
+            racer.sampleIdx = rewound.sampleIndex;
+            racer.prevTrackDist = rewound.trackDist;
+            if (racer.lap < 0) {
+              racer.totalProgress = rewound.trackDist - this.geometry.totalLength;
+            } else if (racer.checkpointsCleared === 0 && rewound.trackDist > this.geometry.totalLength * 0.75) {
+              racer.totalProgress = racer.lap * this.geometry.totalLength + (rewound.trackDist - this.geometry.totalLength);
+            } else {
+              racer.totalProgress = racer.lap * this.geometry.totalLength + rewound.trackDist;
+            }
+
+            racer.sprite
+              .setPosition(racer.physics.x, racer.physics.y)
+              .setRotation(racer.physics.angle)
+              .setScale(1);
+            if (racer.shieldRing) {
+              racer.shieldRing.setPosition(racer.physics.x, racer.physics.y).setVisible(false);
+            }
+            if (racer.nameLabel) {
+              racer.nameLabel.setPosition(racer.physics.x, racer.physics.y - 34);
+            }
+
+            if (racer.isPlayer) {
+              this.crashesInRace += 1;
+              this.hitstopTimer = 0.045;
+              this.trauma = Math.min(1, this.trauma + 0.65);
+              soundEngine.playCollision(true);
+              this.bannerMessage = 'STONE HIT! -5 STEPS';
+              this.bannerTimer = 1.1;
+              if (this.isOnline) {
+                this.callbacks.onMultiplayerStateEmit?.({
+                  x: racer.physics.x,
+                  y: racer.physics.y,
+                  vx: 0,
+                  vy: 0,
+                  angle: racer.physics.angle,
+                  speed: 0,
+                  isNitroActive: false,
+                  isDrifting: false,
+                  isSpinning: false,
+                  jumpTimer: racer.physics.jumpTimer,
+                  shieldTimer: 0,
+                  seq: ++this.netSeq,
+                });
+              }
+            }
           } else {
-            // Barrel, barrier, rock
+            // Barrel & barrier
             if (item.type === 'barrel') {
               item.active = false;
               item.sprite.setVisible(false);

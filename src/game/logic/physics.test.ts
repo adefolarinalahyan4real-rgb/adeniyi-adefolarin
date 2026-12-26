@@ -8,6 +8,7 @@ import {
   evaluateRaceOutcome,
   LapTrackingState,
   projectPointToTrack,
+  rewindCarAlongTrack,
   stepCarKinematics,
   stepFinishedCarPark,
   stepRaceLapProgress,
@@ -381,3 +382,38 @@ test('all AI opponents complete 2 laps, stop AI control at FINISHED, park cleanl
   const sorted = [...aiRacers].sort((a, b) => a.finishTimeMs - b.finishTimeMs);
   assert.equal(sorted[0].id, 'ai-2'); // Highest difficulty AI finished first
 });
+
+test('rewindCarAlongTrack moves car back 5 spline steps, wraps cleanly, zeroes velocity, and clears spin', () => {
+  const track = TRACKS[0];
+  const geom = buildTrackGeometry(track.waypoints, track.roadWidth);
+  const n = geom.samples.length;
+
+  // Normal mid-track rewind by 5 steps
+  const midIdx = 42;
+  const sMid = geom.samples[midIdx];
+  const midCar = makeCarState({
+    x: sMid.x,
+    y: sMid.y,
+    vx: 280,
+    vy: 140,
+    speed: 313,
+    isSpinning: true,
+    isNitroActive: true,
+  });
+  const resMid = rewindCarAlongTrack(midCar, geom, 5);
+  assert.equal(resMid.sampleIndex, midIdx - 5);
+  assert.equal(resMid.nextState.speed, 0);
+  assert.equal(resMid.nextState.vx, 0);
+  assert.equal(resMid.nextState.vy, 0);
+  assert.equal(resMid.nextState.isSpinning, false);
+  assert.equal(resMid.nextState.isNitroActive, false);
+  assert.equal(resMid.trackDist, geom.samples[midIdx - 5].distFromStart);
+
+  // Wrap-around right after start line (index 2 -> n - 3)
+  const nearStart = geom.samples[2];
+  const wrapCar = makeCarState({ x: nearStart.x, y: nearStart.y, speed: 200 });
+  const resWrap = rewindCarAlongTrack(wrapCar, geom, 5);
+  assert.equal(resWrap.sampleIndex, n - 3);
+  assert.ok(resWrap.nextState.speed === 0);
+});
+

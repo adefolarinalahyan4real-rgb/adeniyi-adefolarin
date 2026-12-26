@@ -746,12 +746,12 @@ function sanitizeAvatarId(raw) {
 }
 function sanitizeRoomCode(raw) {
   if (typeof raw !== "string") return "";
-  return raw.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 6);
+  return raw.toUpperCase().replace(/\b(ROOM|CODE)\b/g, " ").replace(/[^A-Z0-9]/g, "").slice(0, 6);
 }
 function sanitizePlayerId(raw) {
   if (typeof raw !== "string") return null;
   const cleaned = raw.trim();
-  if (/^[a-zA-Z0-9_-]{6,48}$/.test(cleaned)) {
+  if (/^[a-zA-Z0-9_-]{6,128}$/.test(cleaned)) {
     return cleaned;
   }
   return null;
@@ -983,7 +983,7 @@ var MultiplayerRoomManager = class {
     }
   }
   createRoom(session, socketId, rawSettings, now = Date.now()) {
-    this.leaveRoom(session.playerId, now);
+    const left = this.leaveRoom(session.playerId, now);
     this.bindSocket(socketId, session.playerId);
     const settings = this.sanitizeSettings(rawSettings);
     const code = this.generateRoomCode();
@@ -1006,7 +1006,8 @@ var MultiplayerRoomManager = class {
     room.players.set(session.playerId, hostPlayer);
     this.rooms.set(code, room);
     this.playerToRoom.set(session.playerId, code);
-    return { ok: true, room: this.toRoomStateView(room) };
+    const previousRoom = left.roomCode && left.roomCode !== code ? { roomCode: left.roomCode, room: left.room, results: left.results } : void 0;
+    return { ok: true, room: this.toRoomStateView(room), previousRoom };
   }
   joinRoom(session, socketId, rawCode, now = Date.now()) {
     const code = sanitizeRoomCode(rawCode);
@@ -1041,7 +1042,8 @@ var MultiplayerRoomManager = class {
     if (room.players.size >= room.settings.maxPlayers) {
       return { ok: false, error: `Room "${code}" is full (${room.players.size}/${room.settings.maxPlayers}).` };
     }
-    this.leaveRoom(session.playerId, now);
+    const left = this.leaveRoom(session.playerId, now);
+    const previousRoom = left.roomCode && left.roomCode !== code ? { roomCode: left.roomCode, room: left.room, results: left.results } : void 0;
     const player = this.makeInternalPlayer(
       session,
       socketId,
@@ -1051,7 +1053,7 @@ var MultiplayerRoomManager = class {
     );
     room.players.set(session.playerId, player);
     this.playerToRoom.set(session.playerId, code);
-    return { ok: true, room: this.toRoomStateView(room), rejoined: false };
+    return { ok: true, room: this.toRoomStateView(room), rejoined: false, previousRoom };
   }
   quickMatch(session, socketId, now = Date.now()) {
     this.bindSocket(socketId, session.playerId);
@@ -1062,7 +1064,7 @@ var MultiplayerRoomManager = class {
       if (room.players.has(session.playerId)) {
         const rejoined = this.joinRoom(session, socketId, room.code, now);
         if (rejoined.ok && rejoined.room) {
-          return { ok: true, matched: true, room: rejoined.room };
+          return { ok: true, matched: true, room: rejoined.room, previousRoom: rejoined.previousRoom };
         }
       }
       if (!candidate || room.players.size > candidate.players.size) {
@@ -1072,7 +1074,7 @@ var MultiplayerRoomManager = class {
     if (candidate) {
       const joined = this.joinRoom(session, socketId, candidate.code, now);
       if (joined.ok && joined.room) {
-        return { ok: true, matched: true, room: joined.room };
+        return { ok: true, matched: true, room: joined.room, previousRoom: joined.previousRoom };
       }
     }
     const created = this.createRoom(
@@ -1081,7 +1083,7 @@ var MultiplayerRoomManager = class {
       { trackId: "jungle_valley", laps: 2, maxPlayers: 8, isPublic: true },
       now
     );
-    return { ok: true, matched: false, room: created.room };
+    return { ok: true, matched: false, room: created.room, previousRoom: created.previousRoom };
   }
   setReady(playerId, ready) {
     const code = this.playerToRoom.get(playerId);
@@ -1557,26 +1559,41 @@ async function bootstrap() {
   app.get("/api/multiplayer/leaderboard", (_req, res) => {
     res.json({ entries: roomManager.getLeaderboard(50) });
   });
+  const isAllowedOrigin = (origin, requestHost) => {
+    if (!origin) return true;
+    try {
+      const parsed = new URL(origin);
+      const host = parsed.hostname.toLowerCase();
+      if (requestHost && parsed.host.toLowerCase() === requestHost.toLowerCase()) {
+        return true;
+      }
+      if (host === "localhost" || host === "127.0.0.1" || host.endsWith(".run.app") || host.endsWith(".googleusercontent.com") || host.endsWith(".google.com") || host.endsWith(".web.app") || host.endsWith(".firebaseapp.com")) {
+        return true;
+      }
+      if (process.env.APP_URL) {
+        const appHost = new URL(process.env.APP_URL).hostname.toLowerCase();
+        if (host === appHost) return true;
+      }
+    } catch {
+      return false;
+    }
+    return false;
+  };
   const httpServer = http.createServer(app);
   const io = new SocketIOServer(httpServer, {
     path: "/socket.io",
+    allowRequest: (req, callback) => {
+      const origin = req.headers.origin;
+      const host = req.headers["x-forwarded-host"] ? String(req.headers["x-forwarded-host"]).split(",")[0].trim() : req.headers.host;
+      const allowed = isAllowedOrigin(origin, host);
+      if (!allowed) {
+        console.warn(`Rejected Socket.IO request from origin="${origin}" host="${host}"`);
+      }
+      callback(null, allowed);
+    },
     cors: {
       origin: (origin, callback) => {
-        if (!origin) return callback(null, true);
-        try {
-          const parsed = new URL(origin);
-          const host = parsed.hostname.toLowerCase();
-          if (host === "localhost" || host === "127.0.0.1" || host.endsWith(".run.app") || host.endsWith(".googleusercontent.com")) {
-            return callback(null, true);
-          }
-          if (process.env.APP_URL) {
-            const appHost = new URL(process.env.APP_URL).hostname.toLowerCase();
-            if (host === appHost) return callback(null, true);
-          }
-        } catch {
-          return callback(null, false);
-        }
-        return callback(null, false);
+        callback(null, isAllowedOrigin(origin));
       },
       methods: ["GET", "POST"]
     },
@@ -1627,6 +1644,16 @@ async function bootstrap() {
     socket.on("leaderboard:get", (ack) => {
       reply(ack, { ok: true, data: roomManager.getLeaderboard(50) });
     });
+    const emitPreviousRoomUpdate = (prev) => {
+      if (!prev) return;
+      if (prev.room) {
+        io.to(prev.roomCode).emit("room:state", prev.room);
+      }
+      if (prev.results) {
+        io.to(prev.roomCode).emit("race:results", prev.results);
+        io.emit("leaderboard:updated", roomManager.getLeaderboard(50));
+      }
+    };
     socket.on(
       "room:create",
       (payload, ack) => {
@@ -1637,6 +1664,7 @@ async function bootstrap() {
         const prevRoomCode = roomManager.getRoomCodeByPlayer(check.data.playerId);
         if (prevRoomCode) socket.leave(prevRoomCode);
         const created = roomManager.createRoom(check.data, socket.id, payload?.settings ?? {});
+        emitPreviousRoomUpdate(created.previousRoom);
         socket.join(created.room.code);
         io.to(created.room.code).emit("room:state", created.room);
         broadcastPublicRooms();
@@ -1658,6 +1686,7 @@ async function bootstrap() {
         if (prevRoomCode && prevRoomCode !== res.room.code) {
           socket.leave(prevRoomCode);
         }
+        emitPreviousRoomUpdate(res.previousRoom);
         socket.join(res.room.code);
         io.to(res.room.code).emit("room:state", res.room);
         broadcastPublicRooms();
@@ -1674,6 +1703,7 @@ async function bootstrap() {
       if (prevRoomCode && prevRoomCode !== res.room.code) {
         socket.leave(prevRoomCode);
       }
+      emitPreviousRoomUpdate(res.previousRoom);
       socket.join(res.room.code);
       io.to(res.room.code).emit("room:state", res.room);
       broadcastPublicRooms();
