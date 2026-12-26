@@ -474,9 +474,12 @@ export class RaceScene extends Phaser.Scene {
     });
     this.sparkEmitter.setDepth(6);
 
-    const followTarget = this.racers[0]?.sprite;
+    // Always lock camera to the local player's own car (racers[0] is only for attract mode)
+    const followTarget =
+      this.racers.find((r) => r.isPlayer)?.sprite ??
+      (this.isAttract ? this.racers[0]?.sprite : undefined);
     if (followTarget) {
-      this.cameras.main.startFollow(followTarget, true, 0.12, 0.12);
+      this.cameras.main.startFollow(followTarget, true, 0.14, 0.14);
       this.cameras.main.centerOn(followTarget.x, followTarget.y);
       this.cameras.main.setZoom(this.isAttract ? 0.92 : 1.04);
     }
@@ -926,12 +929,6 @@ export class RaceScene extends Phaser.Scene {
         });
       });
 
-      // Focus camera immediately on local player car
-      const localRacer = this.racers.find((r) => r.isPlayer);
-      if (localRacer) {
-        this.cameras.main.startFollow(localRacer.sprite, true, 0.14, 0.14);
-        this.cameras.main.centerOn(localRacer.sprite.x, localRacer.sprite.y);
-      }
       return;
     }
 
