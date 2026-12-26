@@ -611,17 +611,34 @@ function buildTrackGeometry(waypoints, roadWidth, stepsPerSegment = 28) {
     roadWidth
   };
 }
-function projectPointToTrack(x, y, geometry) {
+function projectPointToTrack(x, y, geometry, hintIndex) {
+  const { samples, roadWidth } = geometry;
+  const n = samples.length;
   let bestIdx = 0;
   let bestDistSq = Infinity;
-  const { samples } = geometry;
-  for (let i = 0; i < samples.length; i++) {
-    const dx2 = x - samples[i].x;
-    const dy2 = y - samples[i].y;
-    const d2 = dx2 * dx2 + dy2 * dy2;
-    if (d2 < bestDistSq) {
-      bestDistSq = d2;
-      bestIdx = i;
+  if (typeof hintIndex === "number" && hintIndex >= 0 && hintIndex < n) {
+    const window = 22;
+    for (let offset = -window; offset <= window; offset++) {
+      const idx = (hintIndex + offset + n) % n;
+      const dx2 = x - samples[idx].x;
+      const dy2 = y - samples[idx].y;
+      const d2 = dx2 * dx2 + dy2 * dy2;
+      if (d2 < bestDistSq) {
+        bestDistSq = d2;
+        bestIdx = idx;
+      }
+    }
+  }
+  const fallbackThresh = roadWidth * 0.9;
+  if (bestDistSq > fallbackThresh * fallbackThresh) {
+    for (let i = 0; i < n; i++) {
+      const dx2 = x - samples[i].x;
+      const dy2 = y - samples[i].y;
+      const d2 = dx2 * dx2 + dy2 * dy2;
+      if (d2 < bestDistSq) {
+        bestDistSq = d2;
+        bestIdx = i;
+      }
     }
   }
   const s = samples[bestIdx];

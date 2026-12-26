@@ -75,6 +75,11 @@ interface RacerEntity {
   remoteTargetAngle?: number;
   remoteTargetVx?: number;
   remoteTargetVy?: number;
+  remoteTargetTimeMs?: number;
+  lastSkidX?: number;
+  lastSkidY?: number;
+  lastLabelText?: string;
+  lastLabelColor?: string;
 }
 
 interface TrackItemEntity {
@@ -130,7 +135,8 @@ export class RaceScene extends Phaser.Scene {
 
   private racers: RacerEntity[] = [];
   private items: TrackItemEntity[] = [];
-  private skidGraphics!: Phaser.GameObjects.Graphics;
+  private skidPool: Phaser.GameObjects.Image[] = [];
+  private skidCursor = 0;
 
   private smokeEmitter!: Phaser.GameObjects.Particles.ParticleEmitter;
   private nitroEmitter!: Phaser.GameObjects.Particles.ParticleEmitter;
@@ -157,6 +163,7 @@ export class RaceScene extends Phaser.Scene {
   private elapsedMs = 0;
   private hitstopTimer = 0;
   private trauma = 0;
+  private wasCameraShaking = false;
 
   private coinsInRace = 0;
   private crashesInRace = 0;
@@ -165,6 +172,7 @@ export class RaceScene extends Phaser.Scene {
   private bannerMessage = '';
   private bannerTimer = 0;
   private hudThrottleTimer = 0;
+  private particleEmitTimer = 0;
   private screechCooldown = 0;
   private finishCount = 0;
 
@@ -380,6 +388,7 @@ export class RaceScene extends Phaser.Scene {
         entity.remoteTargetAngle = sr.angle;
         entity.remoteTargetVx = sr.vx;
         entity.remoteTargetVy = sr.vy;
+        entity.remoteTargetTimeMs = performance.now();
         entity.physics.speed = sr.speed;
         entity.physics.isNitroActive = sr.isNitroActive;
         entity.physics.isDrifting = sr.isDrifting;
@@ -397,8 +406,8 @@ export class RaceScene extends Phaser.Scene {
           : entity.raceState === 'FINISHED'
             ? ' · FINISHED'
             : '';
-        entity.nameLabel.setText(`${tagged}${suffix}`);
-        entity.nameLabel.setColor(
+        const nextText = `${tagged}${suffix}`;
+        const nextColor =
           entity.raceState === 'FINISHED'
             ? '#4ADE80'
             : !sr.connected
@@ -406,8 +415,15 @@ export class RaceScene extends Phaser.Scene {
               : sr.nameTagColor ||
                 entity.nameTagColor ||
                 roleMeta?.defaultNameColor ||
-                (entity.isPlayer ? '#FACC15' : '#F8FAFC')
-        );
+                (entity.isPlayer ? '#FACC15' : '#F8FAFC');
+        if (entity.lastLabelText !== nextText) {
+          entity.nameLabel.setText(nextText);
+          entity.lastLabelText = nextText;
+        }
+        if (entity.lastLabelColor !== nextColor) {
+          entity.nameLabel.setColor(nextColor);
+          entity.lastLabelColor = nextColor;
+        }
       }
     }
   }
@@ -429,12 +445,14 @@ export class RaceScene extends Phaser.Scene {
     this.elapsedMs = 0;
     this.hitstopTimer = 0;
     this.trauma = 0;
+    this.wasCameraShaking = false;
     this.coinsInRace = 0;
     this.crashesInRace = 0;
     this.nitroUses = 0;
     this.wasNitroActive = false;
     this.bannerMessage = '';
     this.bannerTimer = 0;
+    this.particleEmitTimer = 0;
     this.finishCount = 0;
     this.keysHeld.clear();
 
@@ -442,6 +460,8 @@ export class RaceScene extends Phaser.Scene {
     this.children.removeAll(true);
     this.racers = [];
     this.items = [];
+    this.skidPool = [];
+    this.skidCursor = 0;
 
     this.track = getTrackById(config.trackId);
     this.geometry = buildTrackGeometry(this.track.waypoints, this.track.roadWidth);
@@ -450,36 +470,42 @@ export class RaceScene extends Phaser.Scene {
     const bg = this.add.image(WORLD_W / 2, WORLD_H / 2, 'active_track_surface');
     bg.setDepth(0);
 
-    this.skidGraphics = this.add.graphics();
-    this.skidGraphics.setDepth(1);
+    // Fixed O(1) ring buffer of skidmark dots — zero unbounded Graphics growth
+    const SKID_POOL_SIZE = 120;
+    for (let i = 0; i < SKID_POOL_SIZE; i++) {
+      const dot = this.add.image(-999, -999, 'skid_dot').setDepth(1).setVisible(false);
+      this.skidPool.push(dot);
+    }
 
-    this.spawnTrackScenery();
     this.spawnTrackItems();
     this.spawnRacers();
 
-    // Particle emitters
+    // Particle emitters with bounded max particles
     this.smokeEmitter = this.add.particles(0, 0, 'particle_dot', {
-      lifespan: 360,
+      lifespan: 340,
+      maxAliveParticles: 40,
       speed: { min: 10, max: 35 },
-      scale: { start: 0.75, end: 1.5 },
-      alpha: { start: 0.45, end: 0 },
+      scale: { start: 0.72, end: 1.4 },
+      alpha: { start: 0.42, end: 0 },
       tint: [0xe2e8f0, 0x94a3b8],
       emitting: false,
     });
     this.smokeEmitter.setDepth(3);
 
     this.nitroEmitter = this.add.particles(0, 0, 'particle_dot', {
-      lifespan: 240,
+      lifespan: 220,
+      maxAliveParticles: 52,
       speed: { min: 25, max: 80 },
       scale: { start: 0.85, end: 0.1 },
-      alpha: { start: 0.9, end: 0 },
+      alpha: { start: 0.88, end: 0 },
       tint: [0x38bdf8, 0x2563eb, 0xfef08a],
       emitting: false,
     });
     this.nitroEmitter.setDepth(3);
 
     this.sparkEmitter = this.add.particles(0, 0, 'particle_dot', {
-      lifespan: 380,
+      lifespan: 360,
+      maxAliveParticles: 48,
       speed: { min: 80, max: 210 },
       scale: { start: 0.8, end: 0 },
       alpha: { start: 1, end: 0 },
@@ -647,15 +673,29 @@ export class RaceScene extends Phaser.Scene {
       ctx.restore();
     }
 
+    // 8. Bake static scenery props once onto the track surface canvas (0 per-frame Graphics cost!)
+    this.drawTrackSceneryOnCanvas(ctx);
+
     tex.refresh();
   }
 
-  private spawnTrackScenery(): void {
+  private drawTrackSceneryOnCanvas(ctx: CanvasRenderingContext2D): void {
     const { samples, roadWidth } = this.geometry;
-    const g = this.add.graphics();
-    g.setDepth(4);
 
-    // Place trees, rocks, grandstands, tire stacks well outside road bounds
+    const fillCircle = (x: number, y: number, r: number, color: string) => {
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.fill();
+    };
+
+    const fillEllipse = (x: number, y: number, w: number, h: number, color: string) => {
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.ellipse(x, y, w * 0.5, h * 0.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+    };
+
     const step = 11;
     for (let i = 0; i < samples.length; i += step) {
       const s = samples[i];
@@ -664,69 +704,70 @@ export class RaceScene extends Phaser.Scene {
       const px = s.x + s.nx * offset * side;
       const py = s.y + s.ny * offset * side;
 
-      // Skip if too close to any other part of the track
-      const proj = projectPointToTrack(px, py, this.geometry);
+      const proj = projectPointToTrack(px, py, this.geometry, i);
       if (proj.lateralDist < roadWidth * 0.72) continue;
 
       const propType = this.track.props[i % this.track.props.length];
 
       if (propType === 'palm') {
-        g.fillStyle(0x000000, 0.28);
-        g.fillCircle(px + 6, py + 6, 26);
-        g.fillStyle(0x15803d, 1);
+        fillCircle(px + 6, py + 6, 26, 'rgba(0, 0, 0, 0.28)');
         for (let a = 0; a < 6; a++) {
           const ang = (a / 6) * Math.PI * 2 + i;
-          g.fillEllipse(px + Math.cos(ang) * 14, py + Math.sin(ang) * 14, 28, 10);
+          fillEllipse(px + Math.cos(ang) * 14, py + Math.sin(ang) * 14, 28, 10, '#15803d');
         }
-        g.fillStyle(0x4ade80, 1);
-        g.fillCircle(px, py, 8);
+        fillCircle(px, py, 8, '#4ade80');
       } else if (propType === 'pine') {
-        g.fillStyle(0x000000, 0.25);
-        g.fillCircle(px + 5, py + 5, 22);
-        g.fillStyle(0x14532d, 1);
-        g.fillCircle(px, py, 22);
-        g.fillStyle(0xf8fafc, 1);
-        g.fillCircle(px - 3, py - 3, 10);
+        fillCircle(px + 5, py + 5, 22, 'rgba(0, 0, 0, 0.25)');
+        fillCircle(px, py, 22, '#14532d');
+        fillCircle(px - 3, py - 3, 10, '#f8fafc');
       } else if (propType === 'cactus') {
-        g.fillStyle(0x15803d, 1);
-        g.fillCircle(px, py, 13);
-        g.fillCircle(px + 10, py, 7);
-        g.fillCircle(px - 10, py, 7);
+        fillCircle(px, py, 13, '#15803d');
+        fillCircle(px + 10, py, 7, '#15803d');
+        fillCircle(px - 10, py, 7, '#15803d');
       } else if (propType === 'building' || propType === 'grandstand') {
         const bw = propType === 'grandstand' ? 88 : 66;
         const bh = 46;
-        g.fillStyle(0x090d16, 1);
-        g.fillRect(px - bw / 2 - 2, py - bh / 2 - 2, bw + 4, bh + 4);
-        g.fillStyle(propType === 'grandstand' ? 0x334155 : 0x1e293b, 1);
-        g.fillRect(px - bw / 2, py - bh / 2, bw, bh);
+        ctx.fillStyle = '#090d16';
+        ctx.fillRect(px - bw / 2 - 2, py - bh / 2 - 2, bw + 4, bh + 4);
+        ctx.fillStyle = propType === 'grandstand' ? '#334155' : '#1e293b';
+        ctx.fillRect(px - bw / 2, py - bh / 2, bw, bh);
         const bannerHex = this.track.palette.bannerColors[i % this.track.palette.bannerColors.length];
-        g.fillStyle(parseInt(bannerHex.slice(1), 16), 1);
-        g.fillRect(px - bw / 2 + 5, py - bh / 2 + 5, bw - 10, 8);
+        ctx.fillStyle = bannerHex;
+        ctx.fillRect(px - bw / 2 + 5, py - bh / 2 + 5, bw - 10, 8);
       } else if (propType === 'tire_stack') {
         for (let t = 0; t < 3; t++) {
           const tx = px + (t - 1) * 14;
-          g.fillStyle(0x090d16, 1);
-          g.fillCircle(tx, py, 9);
-          g.fillStyle(0x475569, 1);
-          g.fillCircle(tx, py, 4);
+          fillCircle(tx, py, 9, '#090d16');
+          fillCircle(tx, py, 4, '#475569');
         }
       } else if (propType === 'lava_pool') {
-        g.fillStyle(0xea580c, 1);
-        g.fillEllipse(px, py, 54, 34);
-        g.fillStyle(0xfacc15, 1);
-        g.fillEllipse(px - 4, py - 2, 24, 14);
+        fillEllipse(px, py, 54, 34, '#ea580c');
+        fillEllipse(px - 4, py - 2, 24, 14, '#facc15');
       } else if (propType === 'cloud') {
-        g.fillStyle(0xffffff, 0.72);
-        g.fillCircle(px, py, 26);
-        g.fillCircle(px + 18, py + 4, 20);
-        g.fillCircle(px - 18, py + 6, 18);
+        fillCircle(px, py, 26, 'rgba(255, 255, 255, 0.72)');
+        fillCircle(px + 18, py + 4, 20, 'rgba(255, 255, 255, 0.72)');
+        fillCircle(px - 18, py + 6, 18, 'rgba(255, 255, 255, 0.72)');
       } else {
-        g.fillStyle(0x57534e, 1);
-        g.fillCircle(px, py, 17);
-        g.fillStyle(0x78716c, 1);
-        g.fillCircle(px - 4, py - 4, 9);
+        fillCircle(px, py, 17, '#57534e');
+        fillCircle(px - 4, py - 4, 9, '#78716c');
       }
     }
+  }
+
+  private stampSkidmark(racer: RacerEntity): void {
+    if (this.skidPool.length === 0) return;
+    const x = racer.physics.x;
+    const y = racer.physics.y;
+    if (racer.lastSkidX !== undefined && racer.lastSkidY !== undefined) {
+      const dx = x - racer.lastSkidX;
+      const dy = y - racer.lastSkidY;
+      if (dx * dx + dy * dy < 100) return;
+    }
+    racer.lastSkidX = x;
+    racer.lastSkidY = y;
+    const dot = this.skidPool[this.skidCursor];
+    this.skidCursor = (this.skidCursor + 1) % this.skidPool.length;
+    dot.setPosition(x, y).setVisible(true);
   }
 
   private spawnTrackItems(): void {
@@ -1181,39 +1222,41 @@ export class RaceScene extends Phaser.Scene {
       ? Math.max(this.elapsedMs + dt * 1000, this.onlineServerElapsedMs)
       : this.elapsedMs + dt * 1000;
     this.screechCooldown = Math.max(0, this.screechCooldown - dt);
+    this.particleEmitTimer += dt;
+    const emitParticlesNow = this.particleEmitTimer >= 0.032;
+    if (emitParticlesNow) {
+      this.particleEmitTimer = 0;
+    }
 
-    this.updateItems(dt);
-    this.updateRacers(dt);
+    const player = this.racers.find((r) => r.isPlayer);
+    this.updateItems(dt, player);
+    this.updateRacers(dt, player, emitParticlesNow);
     this.resolveCarCollisions();
     this.checkItemInteractions();
     this.updateCameraShake(dt);
 
-    if (this.isOnline) {
-      const local = this.racers.find((r) => r.isPlayer);
-      if (local && local.raceState === 'RACING') {
-        this.netEmitTimer += dt;
-        if (this.netEmitTimer >= 0.05) {
-          this.netEmitTimer = 0;
-          this.callbacks.onMultiplayerStateEmit?.({
-            x: local.physics.x,
-            y: local.physics.y,
-            vx: local.physics.vx,
-            vy: local.physics.vy,
-            angle: local.physics.angle,
-            speed: local.physics.speed,
-            isNitroActive: local.physics.isNitroActive,
-            isDrifting: local.physics.isDrifting,
-            isSpinning: local.physics.isSpinning,
-            jumpTimer: local.physics.jumpTimer,
-            shieldTimer: local.physics.shieldTimer,
-            seq: ++this.netSeq,
-          });
-        }
+    if (this.isOnline && player && player.raceState === 'RACING') {
+      this.netEmitTimer += dt;
+      if (this.netEmitTimer >= 0.05) {
+        this.netEmitTimer = 0;
+        this.callbacks.onMultiplayerStateEmit?.({
+          x: player.physics.x,
+          y: player.physics.y,
+          vx: player.physics.vx,
+          vy: player.physics.vy,
+          angle: player.physics.angle,
+          speed: player.physics.speed,
+          isNitroActive: player.physics.isNitroActive,
+          isDrifting: player.physics.isDrifting,
+          isSpinning: player.physics.isSpinning,
+          jumpTimer: player.physics.jumpTimer,
+          shieldTimer: player.physics.shieldTimer,
+          seq: ++this.netSeq,
+        });
       }
     }
 
     if (!this.isAttract) {
-      const player = this.racers.find((r) => r.isPlayer);
       if (player) {
         soundEngine.updateEngine(
           player.physics.speed / player.stats.maxSpeed,
@@ -1222,14 +1265,14 @@ export class RaceScene extends Phaser.Scene {
         );
       }
       this.hudThrottleTimer += dt;
-      if (this.hudThrottleTimer >= 0.05) {
+      if (this.hudThrottleTimer >= 0.08) {
         this.hudThrottleTimer = 0;
         this.emitHudSnapshot();
       }
     }
   }
 
-  private updateItems(dt: number): void {
+  private updateItems(dt: number, player?: RacerEntity): void {
     const t = this.elapsedMs / 1000;
     for (const item of this.items) {
       if (!item.active) {
@@ -1253,15 +1296,18 @@ export class RaceScene extends Phaser.Scene {
       }
     }
 
-    // Coin magnet attraction toward player
-    const player = this.racers.find((r) => r.isPlayer);
+    // Coin magnet attraction toward player (squared distance check)
     if (player && player.physics.magnetTimer > 0) {
+      const px = player.physics.x;
+      const py = player.physics.y;
+      const rangeSq = 220 * 220;
       for (const item of this.items) {
         if (!item.active || item.type !== 'coin') continue;
-        const dx = player.physics.x - item.sprite.x;
-        const dy = player.physics.y - item.sprite.y;
-        const dist = Math.hypot(dx, dy);
-        if (dist < 220 && dist > 1) {
+        const dx = px - item.sprite.x;
+        const dy = py - item.sprite.y;
+        const distSq = dx * dx + dy * dy;
+        if (distSq < rangeSq && distSq > 1) {
+          const dist = Math.sqrt(distSq);
           item.sprite.x += (dx / dist) * 420 * dt;
           item.sprite.y += (dy / dist) * 420 * dt;
         }
@@ -1269,9 +1315,9 @@ export class RaceScene extends Phaser.Scene {
     }
   }
 
-  private updateRacers(dt: number): void {
+  private updateRacers(dt: number, player: RacerEntity | undefined, emitParticlesNow: boolean): void {
     const { roadWidth, totalLength, samples } = this.geometry;
-    const player = this.racers.find((r) => r.isPlayer);
+    const nowPerf = this.isOnline ? performance.now() : 0;
 
     for (const racer of this.racers) {
       // Finished racers stop all racing/AI controls and park safely in the finish bay
@@ -1300,26 +1346,31 @@ export class RaceScene extends Phaser.Scene {
         continue;
       }
 
-      // Remote online players smoothly interpolate toward latest server snapshot
+      // Remote online players smoothly interpolate with short dead-reckoning extrapolation
       if (racer.isRemote) {
-        const tx = racer.remoteTargetX ?? racer.physics.x;
-        const ty = racer.remoteTargetY ?? racer.physics.y;
+        const extrapSec = racer.remoteTargetTimeMs
+          ? Math.min(0.22, Math.max(0, (nowPerf - racer.remoteTargetTimeMs) / 1000))
+          : 0;
+        const tx = (racer.remoteTargetX ?? racer.physics.x) + (racer.remoteTargetVx ?? 0) * extrapSec;
+        const ty = (racer.remoteTargetY ?? racer.physics.y) + (racer.remoteTargetVy ?? 0) * extrapSec;
         const ta = racer.remoteTargetAngle ?? racer.physics.angle;
-        const dist = Math.hypot(tx - racer.physics.x, ty - racer.physics.y);
+        const dx = tx - racer.physics.x;
+        const dy = ty - racer.physics.y;
+        const distSq = dx * dx + dy * dy;
 
-        if (dist > 280) {
+        if (distSq > 280 * 280) {
           racer.physics.x = tx;
           racer.physics.y = ty;
         } else {
-          const alpha = Math.min(1, dt * 14);
-          racer.physics.x += (tx - racer.physics.x) * alpha;
-          racer.physics.y += (ty - racer.physics.y) * alpha;
+          const alpha = Math.min(1, dt * 15);
+          racer.physics.x += dx * alpha;
+          racer.physics.y += dy * alpha;
         }
 
         let diff = ta - racer.physics.angle;
         while (diff > Math.PI) diff -= Math.PI * 2;
         while (diff < -Math.PI) diff += Math.PI * 2;
-        racer.physics.angle += diff * Math.min(1, dt * 14);
+        racer.physics.angle += diff * Math.min(1, dt * 15);
 
         const jumpScale =
           racer.physics.jumpTimer > 0
@@ -1339,10 +1390,9 @@ export class RaceScene extends Phaser.Scene {
           racer.nameLabel.setPosition(racer.physics.x, racer.physics.y - 34);
         }
         if (racer.physics.isDrifting) {
-          this.skidGraphics.fillStyle(0x090d16, 0.28);
-          this.skidGraphics.fillCircle(racer.physics.x, racer.physics.y, 4);
+          this.stampSkidmark(racer);
         }
-        if (racer.physics.isNitroActive) {
+        if (emitParticlesNow && racer.physics.isNitroActive) {
           const bx = racer.physics.x - Math.cos(racer.physics.angle) * 24;
           const by = racer.physics.y - Math.sin(racer.physics.angle) * 24;
           this.nitroEmitter.emitParticleAt(bx, by, 1);
@@ -1386,7 +1436,7 @@ export class RaceScene extends Phaser.Scene {
         );
       }
 
-      const projBefore = projectPointToTrack(racer.physics.x, racer.physics.y, this.geometry);
+      const projBefore = projectPointToTrack(racer.physics.x, racer.physics.y, this.geometry, racer.sampleIdx);
       racer.sampleIdx = projBefore.sampleIndex;
       const isOffRoad = projBefore.lateralDist > roadWidth * 0.5;
 
@@ -1399,7 +1449,7 @@ export class RaceScene extends Phaser.Scene {
       );
 
       // Keep car inside outer barrier wall
-      const projAfter = projectPointToTrack(racer.physics.x, racer.physics.y, this.geometry);
+      const projAfter = projectPointToTrack(racer.physics.x, racer.physics.y, this.geometry, racer.sampleIdx);
       const maxOffset = roadWidth * 0.78;
       if (projAfter.lateralDist > maxOffset) {
         const sign = projAfter.signedOffset >= 0 ? 1 : -1;
@@ -1438,20 +1488,21 @@ export class RaceScene extends Phaser.Scene {
         racer.nameLabel.setPosition(racer.physics.x, racer.physics.y - 34);
       }
 
-      // Particles & skidmarks
+      // Particles & pooled skidmarks
       if (racer.physics.isDrifting) {
-        this.skidGraphics.fillStyle(0x090d16, 0.32);
-        this.skidGraphics.fillCircle(racer.physics.x, racer.physics.y, 4);
-        this.smokeEmitter.emitParticleAt(racer.physics.x, racer.physics.y, 1);
+        this.stampSkidmark(racer);
+        if (emitParticlesNow) {
+          this.smokeEmitter.emitParticleAt(racer.physics.x, racer.physics.y, 1);
+        }
         if (racer.isPlayer && this.screechCooldown <= 0) {
           soundEngine.playScreech();
           this.screechCooldown = 0.16;
         }
       }
-      if (racer.physics.isNitroActive) {
+      if (emitParticlesNow && racer.physics.isNitroActive) {
         const bx = racer.physics.x - Math.cos(racer.physics.angle) * 24;
         const by = racer.physics.y - Math.sin(racer.physics.angle) * 24;
-        this.nitroEmitter.emitParticleAt(bx, by, 2);
+        this.nitroEmitter.emitParticleAt(bx, by, 1);
       }
 
       // Checkpoint-validated lap & progress update
@@ -1532,6 +1583,7 @@ export class RaceScene extends Phaser.Scene {
 
   private resolveCarCollisions(): void {
     const minDist = 34;
+    const minDistSq = minDist * minDist;
     for (let i = 0; i < this.racers.length; i++) {
       const a = this.racers[i];
       if (a.raceState === 'FINISHED' || a.physics.jumpTimer > 0) continue;
@@ -1541,8 +1593,9 @@ export class RaceScene extends Phaser.Scene {
 
         const dx = b.physics.x - a.physics.x;
         const dy = b.physics.y - a.physics.y;
-        const dist = Math.hypot(dx, dy);
-        if (dist > 0 && dist < minDist) {
+        const distSq = dx * dx + dy * dy;
+        if (distSq > 0 && distSq < minDistSq) {
+          const dist = Math.sqrt(distSq);
           const nx = dx / dist;
           const ny = dy / dist;
           const overlap = (minDist - dist) * 0.5;
@@ -1574,13 +1627,17 @@ export class RaceScene extends Phaser.Scene {
 
   private checkItemInteractions(): void {
     if (this.isAttract) return;
+    const hitRangeSq = 30 * 30;
 
     for (const racer of this.racers) {
       if (racer.raceState === 'FINISHED' || racer.isRemote) continue;
+      const rx = racer.physics.x;
+      const ry = racer.physics.y;
       for (const item of this.items) {
         if (!item.active) continue;
-        const dist = Math.hypot(racer.physics.x - item.sprite.x, racer.physics.y - item.sprite.y);
-        if (dist > 30) continue;
+        const dx = rx - item.sprite.x;
+        const dy = ry - item.sprite.y;
+        if (dx * dx + dy * dy > hitRangeSq) continue;
 
         if (item.kind === 'ramp') {
           if (racer.physics.jumpTimer <= 0) {
@@ -1776,13 +1833,20 @@ export class RaceScene extends Phaser.Scene {
   private updateCameraShake(dt: number): void {
     if (this.trauma > 0) {
       this.trauma = Math.max(0, this.trauma - dt * 1.9);
-      const shake = this.trauma * this.trauma * 12;
-      this.cameras.main.setFollowOffset(
-        (Math.random() * 2 - 1) * shake,
-        (Math.random() * 2 - 1) * shake
-      );
-    } else {
+      if (this.trauma > 0) {
+        const shake = this.trauma * this.trauma * 12;
+        this.cameras.main.setFollowOffset(
+          (Math.random() * 2 - 1) * shake,
+          (Math.random() * 2 - 1) * shake
+        );
+        this.wasCameraShaking = true;
+      } else if (this.wasCameraShaking) {
+        this.cameras.main.setFollowOffset(0, 0);
+        this.wasCameraShaking = false;
+      }
+    } else if (this.wasCameraShaking) {
       this.cameras.main.setFollowOffset(0, 0);
+      this.wasCameraShaking = false;
     }
   }
 
@@ -1873,12 +1937,12 @@ export class RaceScene extends Phaser.Scene {
           this.config.aiDifficulty
         );
 
-        const projBefore = projectPointToTrack(racer.physics.x, racer.physics.y, this.geometry);
+        const projBefore = projectPointToTrack(racer.physics.x, racer.physics.y, this.geometry, racer.sampleIdx);
         racer.sampleIdx = projBefore.sampleIndex;
         const isOffRoad = projBefore.lateralDist > roadWidth * 0.5;
         racer.physics = stepCarKinematics(racer.physics, input, racer.stats, isOffRoad, stepDt);
 
-        const projAfter = projectPointToTrack(racer.physics.x, racer.physics.y, this.geometry);
+        const projAfter = projectPointToTrack(racer.physics.x, racer.physics.y, this.geometry, racer.sampleIdx);
         const maxOffset = roadWidth * 0.78;
         if (projAfter.lateralDist > maxOffset) {
           const sign = projAfter.signedOffset >= 0 ? 1 : -1;

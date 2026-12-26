@@ -489,6 +489,14 @@ export function registerGameItemTextures(scene: Phaser.Scene): void {
     ctx.arc(8, 8, 7, 0, Math.PI * 2);
     ctx.fill();
   });
+
+  // Reusable tire skidmark dot (pooled ring buffer avoids unbounded Graphics lag)
+  createTex('skid_dot', 10, 10, (ctx) => {
+    ctx.fillStyle = 'rgba(9, 13, 22, 0.34)';
+    ctx.beginPath();
+    ctx.arc(5, 5, 4.2, 0, Math.PI * 2);
+    ctx.fill();
+  });
 }
 
 export function registerCarTexture(

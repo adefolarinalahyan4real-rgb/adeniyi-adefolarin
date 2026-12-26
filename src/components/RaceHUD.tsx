@@ -1,4 +1,4 @@
-import { useMemo, useRef } from 'react';
+import { memo, useMemo, useRef } from 'react';
 import {
   ChevronLeft,
   ChevronRight,
@@ -47,7 +47,7 @@ export function formatRaceTime(ms: number): string {
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}.${String(centis).padStart(2, '0')}`;
 }
 
-export function RaceHUD({
+export const RaceHUD = memo(function RaceHUD({
   hud,
   trackId,
   muted,
@@ -366,4 +366,4 @@ export function RaceHUD({
       </div>
     </div>
   );
-}
+});

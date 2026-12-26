@@ -85,6 +85,15 @@ export function PhaserCanvas({
       width: el.clientWidth || window.innerWidth,
       height: el.clientHeight || window.innerHeight,
       backgroundColor: '#070b14',
+      render: {
+        antialias: true,
+        roundPixels: true,
+        powerPreference: 'high-performance',
+      },
+      fps: {
+        target: 60,
+        smoothStep: true,
+      },
       scale: {
         mode: Phaser.Scale.RESIZE,
         autoCenter: Phaser.Scale.CENTER_BOTH,

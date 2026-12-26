@@ -15,6 +15,7 @@ class SoundEngine {
   private musicTimer: number | null = null;
   private musicStep = 0;
   private hasUserGesture = false;
+  private noiseBuffer: AudioBuffer | null = null;
 
   constructor() {
     if (typeof window !== 'undefined') {
@@ -177,23 +178,34 @@ class SoundEngine {
     gain.gain.exponentialRampToValueAtTime(0.0001, t0 + duration);
     osc.connect(gain);
     gain.connect(ctx.destination);
+    osc.onended = () => {
+      osc.disconnect();
+      gain.disconnect();
+    };
     osc.start(t0);
     osc.stop(t0 + duration + 0.01);
+  }
+
+  private getNoiseBuffer(ctx: AudioContext): AudioBuffer {
+    if (!this.noiseBuffer || this.noiseBuffer.sampleRate !== ctx.sampleRate) {
+      const length = Math.floor(ctx.sampleRate * 0.5);
+      const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
+      const data = buffer.getChannelData(0);
+      for (let i = 0; i < length; i++) {
+        data[i] = Math.random() * 2 - 1;
+      }
+      this.noiseBuffer = buffer;
+    }
+    return this.noiseBuffer;
   }
 
   private playNoise(duration: number, filterHz: number, volume: number, startTime?: number): void {
     const ctx = this.ensureContext();
     if (!ctx || volume <= 0.001) return;
     const t0 = startTime ?? ctx.currentTime;
-    const sampleCount = Math.floor(ctx.sampleRate * duration);
-    const buffer = ctx.createBuffer(1, sampleCount, ctx.sampleRate);
-    const data = buffer.getChannelData(0);
-    for (let i = 0; i < sampleCount; i++) {
-      data[i] = Math.random() * 2 - 1;
-    }
 
     const source = ctx.createBufferSource();
-    source.buffer = buffer;
+    source.buffer = this.getNoiseBuffer(ctx);
 
     const filter = ctx.createBiquadFilter();
     filter.type = 'bandpass';
@@ -206,7 +218,13 @@ class SoundEngine {
     source.connect(filter);
     filter.connect(gain);
     gain.connect(ctx.destination);
+    source.onended = () => {
+      source.disconnect();
+      filter.disconnect();
+      gain.disconnect();
+    };
     source.start(t0);
+    source.stop(t0 + Math.min(0.5, duration + 0.02));
   }
 
   public playUiClick(): void {

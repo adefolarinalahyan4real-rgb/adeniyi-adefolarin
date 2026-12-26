@@ -593,6 +593,12 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKey);
   }, [gameState, activeModal, activeRoom, handlePlayNow]);
 
+  // Pause background attract race while browsing menus/modals to save CPU/GPU
+  useEffect(() => {
+    if (gameState !== 'title') return;
+    sceneApiRef.current?.setPaused(activeModal !== null);
+  }, [gameState, activeModal]);
+
   const handleSceneReady = useCallback(
     (api: RaceSceneApi) => {
       sceneApiRef.current = api;
