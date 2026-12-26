@@ -12,6 +12,7 @@ import type {
   RoomStateView,
   SocketResponse,
 } from './src/shared/multiplayer';
+import { validateYouTubeChannelUrl } from './src/shared/roles';
 
 const PORT = Number(process.env.PORT ?? 3000);
 const isProduction = process.env.NODE_ENV === 'production';
@@ -35,6 +36,147 @@ async function bootstrap() {
 
   app.get('/api/multiplayer/leaderboard', (_req, res) => {
     res.json({ entries: roomManager.getLeaderboard(50) });
+  });
+
+  app.post('/api/verify-youtube', async (req, res) => {
+    const rawUrl = typeof req.body?.url === 'string' ? req.body.url : '';
+    const check = validateYouTubeChannelUrl(rawUrl);
+    if (!check.valid) {
+      res.status(400).json({
+        ok: false,
+        isYouTuber: false,
+        channelUrl: '',
+        channelName: '',
+        reason: check.error ?? 'Invalid YouTube channel URL.',
+      });
+      return;
+    }
+
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 5000);
+    try {
+      const response = await fetch(check.normalizedUrl, {
+        method: 'GET',
+        redirect: 'manual',
+        signal: controller.signal,
+        headers: {
+          'User-Agent': 'Mozilla/5.0 (compatible; UltimateSpeedRacersCheck/1.0)',
+          'Accept-Language': 'en-US,en;q=0.9',
+        },
+      });
+
+      if (response.status >= 300 && response.status < 400) {
+        const loc = response.headers.get('location') ?? '';
+        // Only treat YouTube-internal channel redirects as valid
+        if (loc.includes('consent.youtube.com')) {
+          res.json({
+            ok: true,
+            isYouTuber: false,
+            needsManualReview: true,
+            channelUrl: check.normalizedUrl,
+            channelName: check.handleOrId,
+            reason: 'YouTube requested consent verification. Sent for quick Owner/Admin review.',
+          });
+          return;
+        }
+      }
+
+      if (response.status === 404) {
+        res.json({
+          ok: true,
+          isYouTuber: false,
+          channelUrl: check.normalizedUrl,
+          channelName: '',
+          reason: 'No YouTube channel was found at that URL.',
+        });
+        return;
+      }
+
+      if (!response.ok) {
+        res.json({
+          ok: true,
+          isYouTuber: false,
+          needsManualReview: true,
+          channelUrl: check.normalizedUrl,
+          channelName: check.handleOrId,
+          reason: 'Could not reach YouTube right now. Saved for Owner/Admin approval.',
+        });
+        return;
+      }
+
+      const reader = response.body?.getReader();
+      let html = '';
+      if (reader) {
+        const decoder = new TextDecoder('utf-8');
+        let bytesRead = 0;
+        const maxBytes = 220_000;
+        while (bytesRead < maxBytes) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          if (value) {
+            bytesRead += value.byteLength;
+            html += decoder.decode(value, { stream: true });
+          }
+        }
+        try {
+          await reader.cancel();
+        } catch {
+          // ignore
+        }
+      } else {
+        html = (await response.text()).slice(0, 220_000);
+      }
+
+      const hasChannelMarker =
+        /"externalId"\s*:\s*"UC[A-Za-z0-9_\-]+"/.test(html) ||
+        /property="og:url"\s+content="https:\/\/www\.youtube\.com\/(channel\/UC|@)/.test(html) ||
+        /"channelMetadataRenderer"/.test(html) ||
+        /rel="canonical"\s+href="https:\/\/www\.youtube\.com\/(channel\/UC|@)/.test(html);
+
+      const ogTitleMatch = html.match(/<meta\s+property="og:title"\s+content="([^"]{1,100})"/i);
+      const titleMatch = html.match(/<title>([^<]{1,120})<\/title>/i);
+      const rawTitle = (ogTitleMatch?.[1] ?? titleMatch?.[1] ?? check.handleOrId)
+        .replace(/\s*-\s*YouTube\s*$/i, '')
+        .replace(/&amp;/g, '&')
+        .replace(/&#39;/g, "'")
+        .replace(/&quot;/g, '"')
+        .replace(/[<>"'`\\]/g, '')
+        .trim()
+        .slice(0, 64);
+
+      const is404Title = /^404\b/i.test(rawTitle) || /page isn't available/i.test(html);
+      if (is404Title || !hasChannelMarker) {
+        res.json({
+          ok: true,
+          isYouTuber: false,
+          channelUrl: check.normalizedUrl,
+          channelName: rawTitle || check.handleOrId,
+          reason: is404Title
+            ? 'This YouTube channel does not exist.'
+            : 'Could not confirm this is an active YouTube channel page.',
+        });
+        return;
+      }
+
+      res.json({
+        ok: true,
+        isYouTuber: true,
+        channelUrl: check.normalizedUrl,
+        channelName: rawTitle || check.handleOrId,
+        reason: `Verified YouTube channel: ${rawTitle || check.handleOrId}`,
+      });
+    } catch {
+      res.json({
+        ok: true,
+        isYouTuber: false,
+        needsManualReview: true,
+        channelUrl: check.normalizedUrl,
+        channelName: check.handleOrId,
+        reason: 'Channel check timed out. Saved for Owner/Admin manual review.',
+      });
+    } finally {
+      clearTimeout(timeout);
+    }
   });
 
   const isAllowedOrigin = (origin: string | undefined, requestHost?: string): boolean => {

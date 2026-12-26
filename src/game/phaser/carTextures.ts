@@ -7,7 +7,8 @@ export function drawCarOnCanvas(
   shape: CarShape,
   bodyColor: string,
   accentColor: string,
-  skin: CarSkinId
+  skin: CarSkinId,
+  specialLivery?: 'yt' | 'owner'
 ): void {
   ctx.save();
   ctx.translate(w / 2, h / 2);
@@ -41,8 +42,8 @@ export function drawCarOnCanvas(
 
   // Main chassis silhouette by car shape (pointing RIGHT: +X is front)
   ctx.lineWidth = 2.4;
-  ctx.strokeStyle = '#090d16';
-  ctx.fillStyle = bodyColor;
+  ctx.strokeStyle = specialLivery === 'owner' ? '#FACC15' : '#090d16';
+  ctx.fillStyle = specialLivery === 'yt' ? '#EF4444' : bodyColor;
 
   ctx.beginPath();
   if (shape === 'formula') {
@@ -73,6 +74,34 @@ export function drawCarOnCanvas(
   // Clip interior skins inside chassis
   ctx.save();
   ctx.clip();
+
+  if (specialLivery === 'yt') {
+    // Signature Red & White YouTuber livery
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(x0, -carWid * 0.2, carLen, carWid * 0.4);
+    ctx.fillStyle = '#DC2626';
+    ctx.fillRect(x0, -carWid * 0.14, carLen, carWid * 0.28);
+    // Bold white hood chevron
+    ctx.fillStyle = '#FFFFFF';
+    ctx.beginPath();
+    ctx.moveTo(x0 + carLen * 0.68, -carWid * 0.48);
+    ctx.lineTo(x0 + carLen, -carWid * 0.18);
+    ctx.lineTo(x0 + carLen, carWid * 0.18);
+    ctx.lineTo(x0 + carLen * 0.68, carWid * 0.48);
+    ctx.lineTo(x0 + carLen * 0.58, carWid * 0.48);
+    ctx.lineTo(x0 + carLen * 0.85, 0);
+    ctx.lineTo(x0 + carLen * 0.58, -carWid * 0.48);
+    ctx.closePath();
+    ctx.fill();
+  } else if (specialLivery === 'owner') {
+    // Vibrant prismatic shine for Owner cars
+    const grad = ctx.createLinearGradient(x0, y0, x0 + carLen, y0 + carWid);
+    grad.addColorStop(0, 'rgba(250, 204, 21, 0.42)');
+    grad.addColorStop(0.5, 'rgba(236, 72, 153, 0.28)');
+    grad.addColorStop(1, 'rgba(56, 189, 248, 0.35)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(x0, y0, carLen, carWid);
+  }
 
   if (skin === 'racing_stripes') {
     ctx.fillStyle = accentColor;
@@ -124,11 +153,26 @@ export function drawCarOnCanvas(
   ctx.roundRect(cabX + cabW * 0.55, y0 + 5.5, cabW * 0.36, carWid - 11, 2);
   ctx.fill();
 
+  // Crisp white play triangle emblem on the roof of Creator YT-R
+  if (specialLivery === 'yt') {
+    ctx.fillStyle = '#EF4444';
+    ctx.beginPath();
+    ctx.roundRect(cabX + 2, -4.5, 11, 9, 2);
+    ctx.fill();
+    ctx.fillStyle = '#FFFFFF';
+    ctx.beginPath();
+    ctx.moveTo(cabX + 5.5, -2.8);
+    ctx.lineTo(cabX + 10.2, 0);
+    ctx.lineTo(cabX + 5.5, 2.8);
+    ctx.closePath();
+    ctx.fill();
+  }
+
   // Rear wing / spoiler for sports & prototype cars
   if (shape !== 'buggy' && shape !== 'truck') {
     ctx.fillStyle = '#090d16';
     ctx.fillRect(x0 + 1, y0 + 1, 5, carWid - 2);
-    ctx.fillStyle = accentColor;
+    ctx.fillStyle = specialLivery === 'yt' ? '#FFFFFF' : accentColor;
     ctx.fillRect(x0 + 2, y0 + 3, 2.5, carWid - 6);
   }
 
@@ -151,7 +195,8 @@ export function renderCarPreviewDataUrl(
   shape: CarShape,
   bodyColor: string,
   accentColor: string,
-  skin: CarSkinId
+  skin: CarSkinId,
+  specialLivery?: 'yt' | 'owner'
 ): string {
   const canvas = document.createElement('canvas');
   canvas.width = 128;
@@ -159,7 +204,7 @@ export function renderCarPreviewDataUrl(
   const ctx = canvas.getContext('2d');
   if (ctx) {
     ctx.scale(2, 2);
-    drawCarOnCanvas(ctx, 64, 40, shape, bodyColor, accentColor, skin);
+    drawCarOnCanvas(ctx, 64, 40, shape, bodyColor, accentColor, skin, specialLivery);
   }
   return canvas.toDataURL();
 }
@@ -452,13 +497,14 @@ export function registerCarTexture(
   shape: CarShape,
   bodyColor: string,
   accentColor: string,
-  skin: CarSkinId
+  skin: CarSkinId,
+  specialLivery?: 'yt' | 'owner'
 ): void {
   if (scene.textures.exists(key)) {
     scene.textures.remove(key);
   }
   const tex = scene.textures.createCanvas(key, 64, 40);
   if (!tex) return;
-  drawCarOnCanvas(tex.getContext(), 64, 40, shape, bodyColor, accentColor, skin);
+  drawCarOnCanvas(tex.getContext(), 64, 40, shape, bodyColor, accentColor, skin, specialLivery);
   tex.refresh();
 }

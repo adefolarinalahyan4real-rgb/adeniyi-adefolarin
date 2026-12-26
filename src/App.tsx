@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AdminPanelModal } from './components/AdminPanelModal';
 import { CareerModal } from './components/CareerModal';
 import { GarageModal } from './components/GarageModal';
 import { LeaderboardModal } from './components/LeaderboardModal';
@@ -9,6 +10,7 @@ import { RaceHUD } from './components/RaceHUD';
 import { MultiplayerResultModal, PauseModal, RaceResultModal } from './components/RaceOverlays';
 import { AchievementsModal, SettingsModal, ShopModal } from './components/ShopAndExtrasModal';
 import { MenuModalId, TitleScreen } from './components/TitleScreen';
+import { UpdatesLogModal } from './components/UpdatesLogModal';
 import { WaitingRoomModal } from './components/WaitingRoomModal';
 import { soundEngine } from './game/audio/soundEngine';
 import { getCarById } from './game/data/cars';
@@ -40,6 +42,25 @@ import {
   updateCloudProfile,
 } from './firebase/cloudSave';
 import { useFirebaseAuth } from './firebase/FirebaseProvider';
+import {
+  createGameUpdate,
+  deleteGameUpdate,
+  ensurePlayerRoleDoc,
+  type GameUpdateRecord,
+  managePlayerRole,
+  type PlayerRoleRecord,
+  submitYtChannelRequest,
+  subscribeAllPlayerRoles,
+  subscribeGameUpdates,
+  subscribeMyPlayerRole,
+  updateOwnRoleStyle,
+  verifyYouTubeChannel,
+} from './firebase/rolesAndUpdates';
+import {
+  isOwnerEmail,
+  isStaffRole,
+  type PlayerRole,
+} from './shared/roles';
 import {
   CarSkinId,
   CarUpgrades,
@@ -83,7 +104,12 @@ function getTodayDateString(): string {
   return new Date().toISOString().slice(0, 10);
 }
 
-function buildClientProfile(save: SaveData, mpPlayerId: string): ClientProfilePayload {
+function buildClientProfile(
+  save: SaveData,
+  mpPlayerId: string,
+  role: PlayerRole,
+  nameTagColor?: string
+): ClientProfilePayload {
   const car = getCarById(save.selectedCarId);
   return {
     playerId: mpPlayerId,
@@ -93,6 +119,8 @@ function buildClientProfile(save: SaveData, mpPlayerId: string): ClientProfilePa
     carId: car.id,
     carColor: save.carColors[car.id] ?? car.defaultColor,
     carSkin: save.carSkins[car.id] ?? 'solid',
+    role,
+    nameTagColor: nameTagColor || save.profile.nameTagColor,
   };
 }
 
@@ -124,6 +152,11 @@ export default function App() {
   const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>([]);
   const [leaderboardLoading, setLeaderboardLoading] = useState(false);
 
+  // Roles, Updates Log & Admin Panel State
+  const [myRoleDoc, setMyRoleDoc] = useState<PlayerRoleRecord | null>(null);
+  const [allRoleDocs, setAllRoleDocs] = useState<PlayerRoleRecord[]>([]);
+  const [gameUpdates, setGameUpdates] = useState<GameUpdateRecord[]>([]);
+
   const [isMobileViewport, setIsMobileViewport] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth < 768 || 'ontouchstart' in window : false
   );
@@ -137,10 +170,22 @@ export default function App() {
     signOutGoogle,
   } = useFirebaseAuth();
 
+  const isOwner = Boolean(googleUser && isOwnerEmail(googleUser.email, googleUser.emailVerified));
+  const effectiveRole: PlayerRole = isOwner ? 'owner' : (myRoleDoc?.role ?? 'player');
+  const isStaff = isOwner || isStaffRole(effectiveRole);
+  const effectiveNameTagColor =
+    save.profile.nameTagColor ||
+    myRoleDoc?.nameTagColor ||
+    (isOwner ? '#FACC15' : undefined);
+
   const sceneApiRef = useRef<RaceSceneApi | null>(null);
   const latestHudRef = useRef<HudTelemetry>(INITIAL_HUD);
   const saveRef = useRef<SaveData>(save);
   saveRef.current = save;
+  const effectiveRoleRef = useRef<PlayerRole>(effectiveRole);
+  effectiveRoleRef.current = effectiveRole;
+  const effectiveNameTagColorRef = useRef<string | undefined>(effectiveNameTagColor);
+  effectiveNameTagColorRef.current = effectiveNameTagColor;
   const gameStateRef = useRef<GameState>(gameState);
   gameStateRef.current = gameState;
   const activeConfigRef = useRef<RaceConfig | null>(activeConfig);
@@ -152,7 +197,57 @@ export default function App() {
   const cloudProgressExistsRef = useRef<boolean>(false);
   const lastSavedFingerprintRef = useRef<string>('');
 
-  const clientProfile = useMemo(() => buildClientProfile(save, mpPlayerId), [save, mpPlayerId]);
+  const clientProfile = useMemo(
+    () => buildClientProfile(save, mpPlayerId, effectiveRole, effectiveNameTagColor),
+    [save, mpPlayerId, effectiveRole, effectiveNameTagColor]
+  );
+
+  // Publicly readable Updates Log feed (zero PII)
+  useEffect(() => {
+    const unsub = subscribeGameUpdates(setGameUpdates);
+    return () => unsub();
+  }, []);
+
+  // Ensure and subscribe to signed-in player's role record
+  useEffect(() => {
+    if (!authReady || !googleUser) {
+      setMyRoleDoc(null);
+      setAllRoleDocs([]);
+      return;
+    }
+
+    let cancelled = false;
+    void ensurePlayerRoleDoc(
+      googleUser,
+      saveRef.current.profile.displayName,
+      saveRef.current.profile.nameTagColor
+    )
+      .then((rec) => {
+        if (!cancelled) setMyRoleDoc(rec);
+      })
+      .catch((err) => {
+        console.warn('Unable to sync player role document:', err);
+      });
+
+    const unsubMyRole = subscribeMyPlayerRole(googleUser.uid, (rec) => {
+      if (!cancelled) setMyRoleDoc(rec);
+    });
+
+    return () => {
+      cancelled = true;
+      unsubMyRole();
+    };
+  }, [authReady, googleUser]);
+
+  // Subscribe to all player role records for Owner/Admins
+  useEffect(() => {
+    if (!authReady || !googleUser || !isStaff) {
+      setAllRoleDocs([]);
+      return;
+    }
+    const unsub = subscribeAllPlayerRoles(setAllRoleDocs);
+    return () => unsub();
+  }, [authReady, googleUser, isStaff]);
 
   // Automatic Google session restore + cloud profile/progress hydration
   useEffect(() => {
@@ -188,6 +283,7 @@ export default function App() {
               hasChosenName: true,
               avatarId: profile.avatarId,
               avatarColor: profile.avatarColor,
+              nameTagColor: prev.profile.nameTagColor,
             },
           };
           lastSavedFingerprintRef.current = getProgressFingerprint(merged);
@@ -374,7 +470,14 @@ export default function App() {
   }, [mpPlayerId, updateSave]);
 
   const ensureSocketConnected = useCallback(() => {
-    multiplayerClient.connect(buildClientProfile(saveRef.current, mpPlayerId));
+    multiplayerClient.connect(
+      buildClientProfile(
+        saveRef.current,
+        mpPlayerId,
+        effectiveRoleRef.current,
+        effectiveNameTagColorRef.current
+      )
+    );
   }, [mpPlayerId]);
 
   const refreshLeaderboard = useCallback(async () => {
@@ -457,7 +560,7 @@ export default function App() {
       setActiveConfig(config);
       setHud(INITIAL_HUD);
       setGameState('playing');
-      sceneApiRef.current?.startRace(config, raceSaveSnapshot);
+      sceneApiRef.current?.startRace(config, raceSaveSnapshot, effectiveRoleRef.current);
     },
     [save]
   );
@@ -509,7 +612,7 @@ export default function App() {
         setActiveModal(null);
         setActiveConfig(cfg);
         setGameState('playing');
-        api.startRace(cfg, saveRef.current);
+        api.startRace(cfg, saveRef.current, effectiveRoleRef.current);
       }
     },
     []
@@ -705,6 +808,10 @@ export default function App() {
           dailyAvailable={dailyAvailable}
           connectionStatus={connectionStatus}
           googleUserEmail={googleUser?.email ?? null}
+          role={effectiveRole}
+          isOwner={isOwner}
+          nameTagColor={effectiveNameTagColor}
+          updatesCount={gameUpdates.length}
           authBusy={authBusy}
           onGoogleSignIn={() => {
             soundEngine.playUiClick();
@@ -826,7 +933,15 @@ export default function App() {
             void refreshPublicRooms();
           }}
           onCreateRoom={async (settings: Partial<RoomSettings>) => {
-            const res = await multiplayerClient.createRoom(buildClientProfile(saveRef.current, mpPlayerId), settings);
+            const res = await multiplayerClient.createRoom(
+              buildClientProfile(
+                saveRef.current,
+                mpPlayerId,
+                effectiveRoleRef.current,
+                effectiveNameTagColorRef.current
+              ),
+              settings
+            );
             if (res.ok && res.data) {
               setActiveRoom(res.data);
               return { ok: true };
@@ -834,7 +949,15 @@ export default function App() {
             return { ok: false, error: res.error };
           }}
           onJoinRoom={async (code: string) => {
-            const res = await multiplayerClient.joinRoom(buildClientProfile(saveRef.current, mpPlayerId), code);
+            const res = await multiplayerClient.joinRoom(
+              buildClientProfile(
+                saveRef.current,
+                mpPlayerId,
+                effectiveRoleRef.current,
+                effectiveNameTagColorRef.current
+              ),
+              code
+            );
             if (res.ok && res.data) {
               setActiveRoom(res.data.room);
               return { ok: true };
@@ -842,7 +965,14 @@ export default function App() {
             return { ok: false, error: res.error };
           }}
           onQuickMatch={async () => {
-            const res = await multiplayerClient.quickMatch(buildClientProfile(saveRef.current, mpPlayerId));
+            const res = await multiplayerClient.quickMatch(
+              buildClientProfile(
+                saveRef.current,
+                mpPlayerId,
+                effectiveRoleRef.current,
+                effectiveNameTagColorRef.current
+              )
+            );
             if (res.ok && res.data) {
               setActiveRoom(res.data.room);
               return { ok: true };
@@ -858,6 +988,13 @@ export default function App() {
           save={save}
           isFirstVisit={!save.profile.hasChosenName}
           googleUserEmail={googleUser?.email ?? null}
+          role={effectiveRole}
+          isOwner={isOwner}
+          nameTagColor={effectiveNameTagColor}
+          ytChannelUrl={myRoleDoc?.ytChannelUrl ?? ''}
+          ytChannelName={myRoleDoc?.ytChannelName ?? ''}
+          ytVerified={myRoleDoc?.ytVerified ?? false}
+          hasNodeBackend={mpTransportMode === 'socket'}
           authBusy={authBusy}
           authError={authError}
           onGoogleSignIn={() => {
@@ -868,8 +1005,38 @@ export default function App() {
             soundEngine.playUiClick();
             void signOutGoogle();
           }}
+          onCheckAndSubmitYt={async (url) => {
+            if (!googleUser) {
+              return {
+                ok: false,
+                isYouTuber: false,
+                message: 'Please sign in with Google first.',
+              };
+            }
+            const res = await verifyYouTubeChannel(url, mpTransportMode === 'socket');
+            if (!res.ok) {
+              return {
+                ok: false,
+                isYouTuber: false,
+                message: res.reason,
+              };
+            }
+            await submitYtChannelRequest(
+              googleUser.uid,
+              res.channelUrl,
+              res.channelName
+            );
+            return {
+              ok: true,
+              isYouTuber: res.isYouTuber,
+              needsManualReview: res.needsManualReview,
+              message: res.isYouTuber
+                ? `Channel verified (${res.channelName})! Sent to Owner/Admins for final YT rank activation.`
+                : res.reason,
+            };
+          }}
           onClose={() => setActiveModal(null)}
-          onSaveProfile={({ displayName, avatarId, avatarColor }) => {
+          onSaveProfile={({ displayName, avatarId, avatarColor, nameTagColor }) => {
             soundEngine.playUiClick();
             updateSave((prev) => ({
               ...prev,
@@ -878,12 +1045,16 @@ export default function App() {
                 displayName,
                 avatarId,
                 avatarColor,
+                nameTagColor,
                 hasChosenName: true,
               },
             }));
             if (googleUser) {
               void updateCloudProfile(googleUser, { displayName, avatarId, avatarColor }).catch(
                 (err) => console.error('Cloud profile update failed:', err)
+              );
+              void updateOwnRoleStyle(googleUser.uid, { displayName, nameTagColor }).catch(
+                (err) => console.warn('Role style sync failed:', err)
               );
             }
             setActiveModal(null);
@@ -941,10 +1112,14 @@ export default function App() {
       {activeModal === 'garage' && (
         <GarageModal
           save={save}
+          isOwner={isOwner}
+          role={effectiveRole}
           onClose={() => setActiveModal(null)}
           onSelectOrBuyCar={(carId) => {
             soundEngine.playUiClick();
-            updateSave((prev) => purchaseCar(prev, carId).save);
+            updateSave((prev) =>
+              purchaseCar(prev, carId, { isOwner, role: effectiveRole }).save
+            );
           }}
           onPaintCar={(carId, color) => {
             soundEngine.playUiClick();
@@ -955,11 +1130,15 @@ export default function App() {
           }}
           onEquipOrBuySkin={(skinId: CarSkinId) => {
             soundEngine.playUiClick();
-            updateSave((prev) => purchaseSkin(prev, skinId).save);
+            updateSave((prev) =>
+              purchaseSkin(prev, skinId, { isOwner, role: effectiveRole }).save
+            );
           }}
           onUpgradePart={(carId, part: keyof CarUpgrades) => {
             soundEngine.playPowerUp();
-            updateSave((prev) => upgradeCarPart(prev, carId, part).save);
+            updateSave((prev) =>
+              upgradeCarPart(prev, carId, part, { isOwner, role: effectiveRole }).save
+            );
           }}
         />
       )}
@@ -968,6 +1147,7 @@ export default function App() {
         <ShopModal
           save={save}
           dailyAvailable={dailyAvailable}
+          isOwner={isOwner}
           onClose={() => setActiveModal(null)}
           onClaimDaily={() => {
             soundEngine.playCoin();
@@ -975,22 +1155,28 @@ export default function App() {
           }}
           onBuySkin={(skinId) => {
             soundEngine.playPowerUp();
-            updateSave((prev) => purchaseSkin(prev, skinId).save);
+            updateSave((prev) =>
+              purchaseSkin(prev, skinId, { isOwner, role: effectiveRole }).save
+            );
           }}
           onBuyNitroPack={() => {
             soundEngine.playPowerUp();
             updateSave((prev) =>
-              prev.coins >= 120
-                ? { ...prev, coins: prev.coins - 120, activeNitroPack: prev.activeNitroPack + 1 }
-                : prev
+              isOwner
+                ? { ...prev, activeNitroPack: prev.activeNitroPack + 1 }
+                : prev.coins >= 120
+                  ? { ...prev, coins: prev.coins - 120, activeNitroPack: prev.activeNitroPack + 1 }
+                  : prev
             );
           }}
           onBuyShieldPack={() => {
             soundEngine.playPowerUp();
             updateSave((prev) =>
-              prev.coins >= 160
-                ? { ...prev, coins: prev.coins - 160, activeShieldPack: prev.activeShieldPack + 1 }
-                : prev
+              isOwner
+                ? { ...prev, activeShieldPack: prev.activeShieldPack + 1 }
+                : prev.coins >= 160
+                  ? { ...prev, coins: prev.coins - 160, activeShieldPack: prev.activeShieldPack + 1 }
+                  : prev
             );
           }}
         />
@@ -998,6 +1184,65 @@ export default function App() {
 
       {activeModal === 'achievements' && (
         <AchievementsModal save={save} onClose={() => setActiveModal(null)} />
+      )}
+
+      {activeModal === 'updates' && (
+        <UpdatesLogModal
+          updates={gameUpdates}
+          isOwner={isOwner}
+          onClose={() => setActiveModal(null)}
+          onCreateUpdate={async (input) => {
+            if (!googleUser || !isOwner) {
+              return { ok: false, error: 'Only the verified Owner account can publish updates.' };
+            }
+            try {
+              await createGameUpdate(googleUser, saveRef.current.profile.displayName, input);
+              return { ok: true };
+            } catch (err) {
+              return {
+                ok: false,
+                error: err instanceof Error ? err.message : 'Unable to publish update.',
+              };
+            }
+          }}
+          onDeleteUpdate={async (updateId) => {
+            if (!googleUser || !isOwner) {
+              return { ok: false, error: 'Only the verified Owner account can delete updates.' };
+            }
+            try {
+              await deleteGameUpdate(updateId);
+              return { ok: true };
+            } catch (err) {
+              return {
+                ok: false,
+                error: err instanceof Error ? err.message : 'Unable to delete update.',
+              };
+            }
+          }}
+        />
+      )}
+
+      {activeModal === 'admin' && isStaff && googleUser && (
+        <AdminPanelModal
+          records={allRoleDocs}
+          actorUid={googleUser.uid}
+          actorRole={effectiveRole}
+          isOwner={isOwner}
+          hasNodeBackend={mpTransportMode === 'socket'}
+          onClose={() => setActiveModal(null)}
+          onManageRole={async (targetUid, updates) => {
+            try {
+              await managePlayerRole(googleUser.uid, targetUid, updates);
+              return { ok: true };
+            } catch (err) {
+              return {
+                ok: false,
+                error: err instanceof Error ? err.message : 'Unable to update player rank.',
+              };
+            }
+          }}
+          onCheckYouTube={(url) => verifyYouTubeChannel(url, mpTransportMode === 'socket')}
+        />
       )}
 
       {(activeModal === 'settings' || showPauseSettings) && (

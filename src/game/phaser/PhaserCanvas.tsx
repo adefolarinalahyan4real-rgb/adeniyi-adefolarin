@@ -6,11 +6,12 @@ import type {
   RoomStateView,
 } from '../../shared/multiplayer';
 import { CarControlInput } from '../logic/physics';
+import type { PlayerRole } from '../../shared/roles';
 import { HudTelemetry, RaceConfig, RaceResult, SaveData } from '../types';
 import { RaceScene } from './RaceScene';
 
 export interface RaceSceneApi {
-  startRace: (config: RaceConfig, save: SaveData) => void;
+  startRace: (config: RaceConfig, save: SaveData, localRole?: PlayerRole) => void;
   startMultiplayerRace: (
     room: RoomStateView,
     localPlayerId: string,
@@ -62,7 +63,7 @@ export function PhaserCanvas({
     const scene = new RaceScene({
       onReady: () => {
         callbacksRef.current.onSceneReady({
-          startRace: (config, save) => scene.startRace(config, save),
+          startRace: (config, save, localRole) => scene.startRace(config, save, localRole),
           startMultiplayerRace: (room, localPlayerId, save, serverTimeOffsetMs = 0) =>
             scene.startMultiplayerRace(room, localPlayerId, save, serverTimeOffsetMs),
           applyMultiplayerSnapshot: (snapshot) => scene.applyMultiplayerSnapshot(snapshot),

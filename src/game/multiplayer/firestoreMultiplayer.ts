@@ -26,6 +26,7 @@ import {
   type TrackGeometry,
 } from '../logic/physics';
 import type { CarSkinId, TrackThemeId } from '../types';
+import { type PlayerRole, sanitizeRole } from '../../shared/roles';
 import {
   type ClientCarSyncPayload,
   type LeaderboardEntry,
@@ -113,6 +114,8 @@ interface FirestoreMpPlayerDoc {
   finishTimeMs: number;
   finishOrder: number;
   lastSeq: number;
+  role?: PlayerRole;
+  nameTagColor?: string;
   createdAt?: { toMillis?: () => number } | number;
   updatedAt?: { toMillis?: () => number } | number;
 }
@@ -130,6 +133,8 @@ interface FirestoreLeaderboardDoc {
   podiums: number;
   bestFinish: number;
   points: number;
+  role?: PlayerRole;
+  nameTagColor?: string;
   createdAt?: { toMillis?: () => number } | number;
   updatedAt?: { toMillis?: () => number } | number;
 }
@@ -174,6 +179,8 @@ function sanitizeProfile(profile: ClientProfilePayload): {
   carName: string;
   carColor: string;
   carSkin: CarSkinId;
+  role: PlayerRole;
+  nameTagColor: string;
 } {
   const car = getValidCar(profile.carId);
   const nameRes = sanitizePlayerName(profile.displayName);
@@ -188,6 +195,8 @@ function sanitizeProfile(profile: ClientProfilePayload): {
     carName: car.name.slice(0, 64),
     carColor: sanitizeHexColor(profile.carColor, car.defaultColor),
     carSkin: sanitizeSkin(profile.carSkin),
+    role: sanitizeRole(profile.role),
+    nameTagColor: sanitizeHexColor(profile.nameTagColor, '#F8FAFC'),
   };
 }
 
@@ -458,6 +467,8 @@ export class FirestoreMultiplayerClient {
         finishTimeMs: p.finishTimeMs,
         finishOrder: p.finishOrder,
         disconnectedAt: null,
+        role: sanitizeRole(p.role),
+        nameTagColor: p.nameTagColor,
       }));
 
     return {
@@ -498,6 +509,8 @@ export class FirestoreMultiplayerClient {
       totalLaps: roomDoc.laps,
       finished: p.raceState === 'FINISHED',
       connected: p.connected,
+      role: sanitizeRole(p.role),
+      nameTagColor: p.nameTagColor,
     }));
   }
 
@@ -592,6 +605,8 @@ export class FirestoreMultiplayerClient {
         finishTimeMs: p.finishTimeMs,
         finishOrder: p.finishOrder,
         connected: p.connected,
+        role: sanitizeRole(p.role),
+        nameTagColor: p.nameTagColor,
       }));
 
       const snapshot: RaceSnapshotMessage = {
@@ -745,6 +760,8 @@ export class FirestoreMultiplayerClient {
           podiums: podium ? 1 : 0,
           bestFinish: Math.round(clamp(myRow.position, 1, 8)),
           points: earnedPts,
+          role: profile.role,
+          nameTagColor: profile.nameTagColor,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
@@ -761,6 +778,8 @@ export class FirestoreMultiplayerClient {
           podiums: Math.min(100000, (data.podiums ?? 0) + (podium ? 1 : 0)),
           bestFinish: Math.round(clamp(Math.min(data.bestFinish ?? 8, myRow.position), 1, 8)),
           points: Math.min(10000000, (data.points ?? 0) + earnedPts),
+          role: profile.role,
+          nameTagColor: profile.nameTagColor,
           updatedAt: serverTimestamp(),
         });
       }
@@ -828,6 +847,8 @@ export class FirestoreMultiplayerClient {
         carName: clean.carName,
         carColor: clean.carColor,
         carSkin: clean.carSkin,
+        role: clean.role,
+        nameTagColor: clean.nameTagColor,
         updatedAt: serverTimestamp(),
       });
     } catch {
@@ -895,6 +916,8 @@ export class FirestoreMultiplayerClient {
           bestFinish: data.bestFinish,
           points: data.points,
           updatedAt: toMillis(data.updatedAt),
+          role: sanitizeRole(data.role),
+          nameTagColor: data.nameTagColor,
         });
       });
       entries.sort((a, b) => {
@@ -987,6 +1010,8 @@ export class FirestoreMultiplayerClient {
         finishTimeMs: 0,
         finishOrder: 0,
         lastSeq: -1,
+        role: clean.role,
+        nameTagColor: clean.nameTagColor,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       };
@@ -1068,6 +1093,8 @@ export class FirestoreMultiplayerClient {
             displayName: clean.displayName,
             avatarId: clean.avatarId,
             avatarColor: clean.avatarColor,
+            role: clean.role,
+            nameTagColor: clean.nameTagColor,
             connected: true,
             ...(rData.status === 'waiting' || rData.status === 'finished'
               ? {
@@ -1126,6 +1153,8 @@ export class FirestoreMultiplayerClient {
           finishTimeMs: 0,
           finishOrder: 0,
           lastSeq: -1,
+          role: clean.role,
+          nameTagColor: clean.nameTagColor,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         };

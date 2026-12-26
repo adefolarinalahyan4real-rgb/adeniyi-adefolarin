@@ -124,11 +124,64 @@ export function persistSaveData(data: SaveData): void {
   }
 }
 
-export function purchaseCar(save: SaveData, carId: string): { save: SaveData; ok: boolean; error?: string } {
+export interface StorageRoleOptions {
+  isOwner?: boolean;
+  role?: 'player' | 'yt' | 'admin' | 'owner';
+}
+
+export function purchaseCar(
+  save: SaveData,
+  carId: string,
+  opts?: StorageRoleOptions
+): { save: SaveData; ok: boolean; error?: string } {
+  const isOwner = Boolean(opts?.isOwner || opts?.role === 'owner');
+  const car = getCarById(carId);
+  const roleAllowed =
+    !car.requiredRole ||
+    isOwner ||
+    (car.requiredRole === 'yt' && (opts?.role === 'yt' || opts?.role === 'admin'));
+
+  if (!roleAllowed) {
+    return {
+      save,
+      ok: false,
+      error: car.requiredRole === 'yt' ? 'Requires verified YT rank' : 'Requires Owner rank',
+    };
+  }
+
+  if (isOwner) {
+    const purchasedCars = save.purchasedCars.includes(carId)
+      ? save.purchasedCars
+      : [...save.purchasedCars, carId];
+    return {
+      ok: true,
+      save: {
+        ...save,
+        purchasedCars,
+        selectedCarId: carId,
+        stats: { ...save.stats, carsOwned: purchasedCars.length },
+      },
+    };
+  }
+
+  if (car.requiredRole === 'yt' && (opts?.role === 'yt' || opts?.role === 'admin')) {
+    const purchasedCars = save.purchasedCars.includes(carId)
+      ? save.purchasedCars
+      : [...save.purchasedCars, carId];
+    return {
+      ok: true,
+      save: {
+        ...save,
+        purchasedCars,
+        selectedCarId: carId,
+        stats: { ...save.stats, carsOwned: purchasedCars.length },
+      },
+    };
+  }
+
   if (save.purchasedCars.includes(carId)) {
     return { save: { ...save, selectedCarId: carId }, ok: true };
   }
-  const car = getCarById(carId);
   if (save.unlockedWorld < car.unlockWorld) {
     return { save, ok: false, error: `Unlock World ${car.unlockWorld} first` };
   }
@@ -151,9 +204,11 @@ export function purchaseCar(save: SaveData, carId: string): { save: SaveData; ok
 export function upgradeCarPart(
   save: SaveData,
   carId: string,
-  part: keyof CarUpgrades
+  part: keyof CarUpgrades,
+  opts?: StorageRoleOptions
 ): { save: SaveData; ok: boolean; error?: string } {
-  if (!save.purchasedCars.includes(carId)) {
+  const isOwner = Boolean(opts?.isOwner || opts?.role === 'owner');
+  if (!isOwner && !save.purchasedCars.includes(carId)) {
     return { save, ok: false, error: 'Purchase car first' };
   }
   const currentUpgrades = save.carUpgrades[carId] ?? { engine: 0, turbo: 0, tires: 0, brakes: 0 };
@@ -162,14 +217,14 @@ export function upgradeCarPart(
     return { save, ok: false, error: 'Max level reached' };
   }
   const cost = getUpgradeCost(currentLvl);
-  if (save.coins < cost) {
+  if (!isOwner && save.coins < cost) {
     return { save, ok: false, error: 'Not enough coins' };
   }
   return {
     ok: true,
     save: {
       ...save,
-      coins: save.coins - cost,
+      coins: isOwner ? save.coins : save.coins - cost,
       carUpgrades: {
         ...save.carUpgrades,
         [carId]: { ...currentUpgrades, [part]: currentLvl + 1 },
@@ -182,7 +237,25 @@ export function upgradeCarPart(
   };
 }
 
-export function purchaseSkin(save: SaveData, skinId: CarSkinId): { save: SaveData; ok: boolean; error?: string } {
+export function purchaseSkin(
+  save: SaveData,
+  skinId: CarSkinId,
+  opts?: StorageRoleOptions
+): { save: SaveData; ok: boolean; error?: string } {
+  const isOwner = Boolean(opts?.isOwner || opts?.role === 'owner');
+  if (isOwner) {
+    const unlockedSkins = save.unlockedSkins.includes(skinId)
+      ? save.unlockedSkins
+      : [...save.unlockedSkins, skinId];
+    return {
+      ok: true,
+      save: {
+        ...save,
+        unlockedSkins,
+        carSkins: { ...save.carSkins, [save.selectedCarId]: skinId },
+      },
+    };
+  }
   if (save.unlockedSkins.includes(skinId)) {
     return {
       ok: true,

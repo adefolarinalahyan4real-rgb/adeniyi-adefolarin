@@ -6,6 +6,7 @@ import { CoinSvg, TrophySvg } from './Icons';
 interface ShopModalProps {
   save: SaveData;
   dailyAvailable: boolean;
+  isOwner?: boolean;
   onClose: () => void;
   onClaimDaily: () => void;
   onBuySkin: (skinId: CarSkinId) => void;
@@ -16,6 +17,7 @@ interface ShopModalProps {
 export function ShopModal({
   save,
   dailyAvailable,
+  isOwner = false,
   onClose,
   onClaimDaily,
   onBuySkin,
@@ -35,7 +37,7 @@ export function ShopModal({
           <div className="flex items-center gap-3">
             <span className="flex items-center gap-1.5 bg-[#070B14] border border-yellow-400/35 px-3 py-1.5 rounded-lg font-mono-num text-sm font-bold text-yellow-300">
               <CoinSvg className="w-4 h-4" />
-              {save.coins.toLocaleString()}
+              {isOwner ? '∞' : save.coins.toLocaleString()}
             </span>
             <button
               type="button"
@@ -88,11 +90,11 @@ export function ShopModal({
                 </div>
                 <button
                   type="button"
-                  disabled={save.coins < 120}
+                  disabled={!isOwner && save.coins < 120}
                   onClick={onBuyNitroPack}
-                  className="px-4 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 disabled:bg-slate-700 text-slate-950 disabled:text-slate-400 font-display font-bold text-xs cursor-pointer"
+                  className="px-4 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 disabled:bg-slate-700 text-slate-950 disabled:text-slate-400 font-display font-bold text-xs cursor-pointer whitespace-nowrap"
                 >
-                  BUY (120)
+                  {isOwner ? 'CLAIM FREE' : 'BUY (120)'}
                 </button>
               </div>
 
@@ -108,11 +110,11 @@ export function ShopModal({
                 </div>
                 <button
                   type="button"
-                  disabled={save.coins < 160}
+                  disabled={!isOwner && save.coins < 160}
                   onClick={onBuyShieldPack}
-                  className="px-4 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 disabled:bg-slate-700 text-slate-950 disabled:text-slate-400 font-display font-bold text-xs cursor-pointer"
+                  className="px-4 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 disabled:bg-slate-700 text-slate-950 disabled:text-slate-400 font-display font-bold text-xs cursor-pointer whitespace-nowrap"
                 >
-                  BUY (160)
+                  {isOwner ? 'CLAIM FREE' : 'BUY (160)'}
                 </button>
               </div>
             </div>
@@ -123,7 +125,7 @@ export function ShopModal({
             <h3 className="font-display text-lg font-bold text-white mb-3">Unlockable Car Skins</h3>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
               {CAR_SKINS.map((sk) => {
-                const owned = save.unlockedSkins.includes(sk.id);
+                const owned = isOwner || save.unlockedSkins.includes(sk.id);
                 return (
                   <div
                     key={sk.id}
@@ -141,7 +143,7 @@ export function ShopModal({
                     </div>
                     <button
                       type="button"
-                      disabled={owned || save.coins < sk.price}
+                      disabled={owned || (!isOwner && save.coins < sk.price)}
                       onClick={() => onBuySkin(sk.id)}
                       className="w-full py-2 rounded-lg bg-amber-500 hover:bg-amber-400 disabled:bg-slate-700 text-slate-950 disabled:text-slate-300 font-display font-bold text-xs cursor-pointer disabled:cursor-default"
                     >

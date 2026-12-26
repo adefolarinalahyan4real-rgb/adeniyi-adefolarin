@@ -11,6 +11,10 @@ export const CAR_PAINT_PALETTE = [
   '#F8FAFC', // Pearl White
   '#1E293B', // Matte Stealth
   '#84CC16', // Acid Lime
+  '#FF1744', // YT Hyper Red
+  '#FFD600', // Owner Gold
+  '#00E5FF', // Electric Neon
+  '#FF4081', // Rainbow Pink
 ];
 
 export const CARS: CarSpec[] = [
@@ -178,6 +182,18 @@ export const CARS: CarSpec[] = [
     price: 7500,
     unlockWorld: 10,
     stats: { topSpeed: 100, acceleration: 98, handling: 98, braking: 97 },
+  },
+  {
+    id: 'yt_creator_gt',
+    name: 'Creator YT-R',
+    tagline: 'Exclusive red & white creator hypercar built for verified YouTubers & Owner.',
+    shape: 'hyper',
+    defaultColor: '#EF4444',
+    accentColor: '#FFFFFF',
+    price: 0,
+    unlockWorld: 1,
+    requiredRole: 'yt',
+    stats: { topSpeed: 99, acceleration: 97, handling: 96, braking: 95 },
   },
 ];
 

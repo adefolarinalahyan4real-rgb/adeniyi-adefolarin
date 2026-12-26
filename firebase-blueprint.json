@@ -379,6 +379,13 @@
         "finishTimeMs": { "type": "number" },
         "finishOrder": { "type": "integer" },
         "lastSeq": { "type": "integer" },
+        "role": { "type": "string", "enum": ["player", "yt", "admin", "owner"] },
+        "nameTagColor": {
+          "type": "string",
+          "minLength": 7,
+          "maxLength": 7,
+          "pattern": "^#[0-9A-Fa-f]{6}$"
+        },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -465,6 +472,13 @@
         "podiums": { "type": "integer" },
         "bestFinish": { "type": "integer" },
         "points": { "type": "integer" },
+        "role": { "type": "string", "enum": ["player", "yt", "admin", "owner"] },
+        "nameTagColor": {
+          "type": "string",
+          "minLength": 7,
+          "maxLength": 7,
+          "pattern": "^#[0-9A-Fa-f]{6}$"
+        },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -481,6 +495,128 @@
         "podiums",
         "bestFinish",
         "points",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PlayerRoleDoc": {
+      "title": "PlayerRoleDoc",
+      "description": "Zero-PII player rank and YouTube verification record storing role (player, yt, admin, owner), colorful tag/car preferences, and optional channel URL.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 16,
+          "pattern": "^[a-zA-Z0-9 _\\-.]+$"
+        },
+        "role": {
+          "type": "string",
+          "enum": ["player", "yt", "admin", "owner"]
+        },
+        "nameTagColor": {
+          "type": "string",
+          "minLength": 7,
+          "maxLength": 7,
+          "pattern": "^#[0-9A-Fa-f]{6}$"
+        },
+        "carColorOverride": {
+          "type": "string",
+          "maxLength": 7
+        },
+        "ytChannelUrl": {
+          "type": "string",
+          "maxLength": 256
+        },
+        "ytChannelName": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "ytVerified": { "type": "boolean" },
+        "grantedBy": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId",
+        "displayName",
+        "role",
+        "nameTagColor",
+        "carColorOverride",
+        "ytChannelUrl",
+        "ytChannelName",
+        "ytVerified",
+        "grantedBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "GameUpdateDoc": {
+      "title": "GameUpdateDoc",
+      "description": "Public zero-PII game updates and patch notes published exclusively by the Owner.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 80
+        },
+        "version": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 20
+        },
+        "message": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 1000
+        },
+        "category": {
+          "type": "string",
+          "enum": ["update", "cars", "multiplayer", "fix", "event"]
+        },
+        "authorName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 16
+        },
+        "authorRole": {
+          "type": "string",
+          "enum": ["owner", "admin"]
+        },
+        "authorUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "title",
+        "version",
+        "message",
+        "category",
+        "authorName",
+        "authorRole",
+        "authorUid",
         "createdAt",
         "updatedAt"
       ]
@@ -516,6 +652,18 @@
         "$ref": "#/entities/MpLeaderboardEntry"
       },
       "description": "Public online leaderboard stats with zero PII, writable only by the owning authenticated player."
+    },
+    "/playerRoles/{userId}": {
+      "schema": {
+        "$ref": "#/entities/PlayerRoleDoc"
+      },
+      "description": "Zero-PII player role directory for OWNER/ADMIN/YT badges, YouTube channel verification requests, and colorful tag settings."
+    },
+    "/gameUpdates/{updateId}": {
+      "schema": {
+        "$ref": "#/entities/GameUpdateDoc"
+      },
+      "description": "Public game update log readable by all players and writable strictly by the verified Owner account."
     }
   }
 }

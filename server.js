@@ -172,6 +172,18 @@ var CARS = [
     price: 7500,
     unlockWorld: 10,
     stats: { topSpeed: 100, acceleration: 98, handling: 98, braking: 97 }
+  },
+  {
+    id: "yt_creator_gt",
+    name: "Creator YT-R",
+    tagline: "Exclusive red & white creator hypercar built for verified YouTubers & Owner.",
+    shape: "hyper",
+    defaultColor: "#EF4444",
+    accentColor: "#FFFFFF",
+    price: 0,
+    unlockWorld: 1,
+    requiredRole: "yt",
+    stats: { topSpeed: 99, acceleration: 97, handling: 96, braking: 95 }
   }
 ];
 
@@ -690,6 +702,85 @@ function stepRaceLapProgress(state, currTrackDist, totalLength, targetLaps) {
   };
 }
 
+// src/shared/roles.ts
+function sanitizeRole(raw) {
+  if (raw === "owner" || raw === "admin" || raw === "yt" || raw === "player") {
+    return raw;
+  }
+  return "player";
+}
+var ALLOWED_YOUTUBE_HOSTS = /* @__PURE__ */ new Set(["youtube.com", "www.youtube.com", "m.youtube.com"]);
+function validateYouTubeChannelUrl(raw) {
+  if (typeof raw !== "string") {
+    return { valid: false, normalizedUrl: "", handleOrId: "", error: "Enter a YouTube channel URL." };
+  }
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return { valid: false, normalizedUrl: "", handleOrId: "", error: "Enter a YouTube channel URL." };
+  }
+  if (trimmed.length > 256) {
+    return { valid: false, normalizedUrl: "", handleOrId: "", error: "URL is too long (max 256 characters)." };
+  }
+  let candidate = trimmed;
+  if (!/^https?:\/\//i.test(candidate)) {
+    if (candidate.startsWith("@")) {
+      candidate = `https://www.youtube.com/${candidate}`;
+    } else if (/^(www\.|m\.)?youtube\.com\//i.test(candidate)) {
+      candidate = `https://${candidate}`;
+    } else {
+      return {
+        valid: false,
+        normalizedUrl: "",
+        handleOrId: "",
+        error: "Use a valid YouTube channel link like https://www.youtube.com/@YourChannel"
+      };
+    }
+  }
+  let parsed;
+  try {
+    parsed = new URL(candidate);
+  } catch {
+    return {
+      valid: false,
+      normalizedUrl: "",
+      handleOrId: "",
+      error: "Invalid URL format. Example: https://www.youtube.com/@YourChannel"
+    };
+  }
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+    return { valid: false, normalizedUrl: "", handleOrId: "", error: "Only HTTPS YouTube links are allowed." };
+  }
+  const host = parsed.hostname.toLowerCase();
+  if (!ALLOWED_YOUTUBE_HOSTS.has(host)) {
+    return {
+      valid: false,
+      normalizedUrl: "",
+      handleOrId: "",
+      error: "Link must be on youtube.com (e.g. https://www.youtube.com/@YourChannel)."
+    };
+  }
+  const path2 = parsed.pathname.replace(/\/+$/, "");
+  const handleMatch = path2.match(/^\/@([A-Za-z0-9_.\-]{2,64})$/);
+  const channelIdMatch = path2.match(/^\/channel\/(UC[A-Za-z0-9_\-]{10,48})$/);
+  const customMatch = path2.match(/^\/c\/([A-Za-z0-9_.\-]{2,64})$/);
+  const userMatch = path2.match(/^\/user\/([A-Za-z0-9_.\-]{2,64})$/);
+  const matched = handleMatch ?? channelIdMatch ?? customMatch ?? userMatch;
+  if (!matched) {
+    return {
+      valid: false,
+      normalizedUrl: "",
+      handleOrId: "",
+      error: "Use a channel URL ending in /@handle, /channel/UC..., /c/name, or /user/name."
+    };
+  }
+  const canonicalPath = handleMatch ? `/@${handleMatch[1]}` : channelIdMatch ? `/channel/${channelIdMatch[1]}` : customMatch ? `/c/${customMatch[1]}` : `/user/${userMatch[1]}`;
+  return {
+    valid: true,
+    normalizedUrl: `https://www.youtube.com${canonicalPath}`,
+    handleOrId: handleMatch ? `@${handleMatch[1]}` : matched[1]
+  };
+}
+
 // src/shared/multiplayer.ts
 var AVATAR_OPTIONS = [
   { id: "helmet_apex", label: "Apex", symbol: "A", defaultColor: "#0EA5E9" },
@@ -819,7 +910,9 @@ var MultiplayerRoomManager = class {
         carId: car.id,
         carName: car.name,
         carColor: sanitizeHexColor(raw.carColor, car.defaultColor),
-        carSkin
+        carSkin,
+        role: sanitizeRole(raw.role),
+        nameTagColor: sanitizeHexColor(raw.nameTagColor, "#F8FAFC")
       }
     };
   }
@@ -851,6 +944,8 @@ var MultiplayerRoomManager = class {
     player.displayName = session.displayName;
     player.avatarId = session.avatarId;
     player.avatarColor = session.avatarColor;
+    if (session.role) player.role = session.role;
+    if (session.nameTagColor) player.nameTagColor = session.nameTagColor;
     if (room.status === "waiting" || room.status === "finished") {
       player.carId = session.carId;
       player.carName = session.carName;
@@ -1027,6 +1122,8 @@ var MultiplayerRoomManager = class {
       existing.displayName = session.displayName;
       existing.avatarId = session.avatarId;
       existing.avatarColor = session.avatarColor;
+      if (session.role) existing.role = session.role;
+      if (session.nameTagColor) existing.nameTagColor = session.nameTagColor;
       if (room.status === "waiting" || room.status === "finished") {
         existing.carId = session.carId;
         existing.carName = session.carName;
@@ -1421,7 +1518,9 @@ var MultiplayerRoomManager = class {
         completedLaps,
         totalLaps: room.settings.laps,
         finished: p.raceState === "FINISHED",
-        connected: p.connected
+        connected: p.connected,
+        role: p.role,
+        nameTagColor: p.nameTagColor
       };
     });
     const winner = standings[0];
@@ -1457,6 +1556,8 @@ var MultiplayerRoomManager = class {
         prev.bestFinish = Math.min(prev.bestFinish, row.position);
         prev.points += earnedPts;
         prev.updatedAt = now;
+        prev.role = row.role;
+        prev.nameTagColor = row.nameTagColor;
       } else {
         this.leaderboard.set(row.playerId, {
           playerId: row.playerId,
@@ -1469,7 +1570,9 @@ var MultiplayerRoomManager = class {
           podiums: didPodium ? 1 : 0,
           bestFinish: row.position,
           points: earnedPts,
-          updatedAt: now
+          updatedAt: now,
+          role: row.role,
+          nameTagColor: row.nameTagColor
         });
       }
     }
@@ -1496,7 +1599,9 @@ var MultiplayerRoomManager = class {
       raceState: p.raceState,
       finishTimeMs: p.finishTimeMs,
       finishOrder: p.finishOrder,
-      connected: p.connected
+      connected: p.connected,
+      role: p.role,
+      nameTagColor: p.nameTagColor
     }));
     return {
       roomCode: room.code,
@@ -1524,7 +1629,9 @@ var MultiplayerRoomManager = class {
       raceState: p.raceState,
       finishTimeMs: p.finishTimeMs,
       finishOrder: p.finishOrder,
-      disconnectedAt: p.disconnectedAt
+      disconnectedAt: p.disconnectedAt,
+      role: p.role,
+      nameTagColor: p.nameTagColor
     }));
     return {
       code: room.code,
@@ -1558,6 +1665,122 @@ async function bootstrap() {
   });
   app.get("/api/multiplayer/leaderboard", (_req, res) => {
     res.json({ entries: roomManager.getLeaderboard(50) });
+  });
+  app.post("/api/verify-youtube", async (req, res) => {
+    const rawUrl = typeof req.body?.url === "string" ? req.body.url : "";
+    const check = validateYouTubeChannelUrl(rawUrl);
+    if (!check.valid) {
+      res.status(400).json({
+        ok: false,
+        isYouTuber: false,
+        channelUrl: "",
+        channelName: "",
+        reason: check.error ?? "Invalid YouTube channel URL."
+      });
+      return;
+    }
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 5e3);
+    try {
+      const response = await fetch(check.normalizedUrl, {
+        method: "GET",
+        redirect: "manual",
+        signal: controller.signal,
+        headers: {
+          "User-Agent": "Mozilla/5.0 (compatible; UltimateSpeedRacersCheck/1.0)",
+          "Accept-Language": "en-US,en;q=0.9"
+        }
+      });
+      if (response.status >= 300 && response.status < 400) {
+        const loc = response.headers.get("location") ?? "";
+        if (loc.includes("consent.youtube.com")) {
+          res.json({
+            ok: true,
+            isYouTuber: false,
+            needsManualReview: true,
+            channelUrl: check.normalizedUrl,
+            channelName: check.handleOrId,
+            reason: "YouTube requested consent verification. Sent for quick Owner/Admin review."
+          });
+          return;
+        }
+      }
+      if (response.status === 404) {
+        res.json({
+          ok: true,
+          isYouTuber: false,
+          channelUrl: check.normalizedUrl,
+          channelName: "",
+          reason: "No YouTube channel was found at that URL."
+        });
+        return;
+      }
+      if (!response.ok) {
+        res.json({
+          ok: true,
+          isYouTuber: false,
+          needsManualReview: true,
+          channelUrl: check.normalizedUrl,
+          channelName: check.handleOrId,
+          reason: "Could not reach YouTube right now. Saved for Owner/Admin approval."
+        });
+        return;
+      }
+      const reader = response.body?.getReader();
+      let html = "";
+      if (reader) {
+        const decoder = new TextDecoder("utf-8");
+        let bytesRead = 0;
+        const maxBytes = 22e4;
+        while (bytesRead < maxBytes) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          if (value) {
+            bytesRead += value.byteLength;
+            html += decoder.decode(value, { stream: true });
+          }
+        }
+        try {
+          await reader.cancel();
+        } catch {
+        }
+      } else {
+        html = (await response.text()).slice(0, 22e4);
+      }
+      const hasChannelMarker = /"externalId"\s*:\s*"UC[A-Za-z0-9_\-]+"/.test(html) || /property="og:url"\s+content="https:\/\/www\.youtube\.com\/(channel\/UC|@)/.test(html) || /"channelMetadataRenderer"/.test(html) || /rel="canonical"\s+href="https:\/\/www\.youtube\.com\/(channel\/UC|@)/.test(html);
+      const ogTitleMatch = html.match(/<meta\s+property="og:title"\s+content="([^"]{1,100})"/i);
+      const titleMatch = html.match(/<title>([^<]{1,120})<\/title>/i);
+      const rawTitle = (ogTitleMatch?.[1] ?? titleMatch?.[1] ?? check.handleOrId).replace(/\s*-\s*YouTube\s*$/i, "").replace(/&amp;/g, "&").replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/[<>"'`\\]/g, "").trim().slice(0, 64);
+      const is404Title = /^404\b/i.test(rawTitle) || /page isn't available/i.test(html);
+      if (is404Title || !hasChannelMarker) {
+        res.json({
+          ok: true,
+          isYouTuber: false,
+          channelUrl: check.normalizedUrl,
+          channelName: rawTitle || check.handleOrId,
+          reason: is404Title ? "This YouTube channel does not exist." : "Could not confirm this is an active YouTube channel page."
+        });
+        return;
+      }
+      res.json({
+        ok: true,
+        isYouTuber: true,
+        channelUrl: check.normalizedUrl,
+        channelName: rawTitle || check.handleOrId,
+        reason: `Verified YouTube channel: ${rawTitle || check.handleOrId}`
+      });
+    } catch {
+      res.json({
+        ok: true,
+        isYouTuber: false,
+        needsManualReview: true,
+        channelUrl: check.normalizedUrl,
+        channelName: check.handleOrId,
+        reason: "Channel check timed out. Saved for Owner/Admin manual review."
+      });
+    } finally {
+      clearTimeout(timeout);
+    }
   });
   const isAllowedOrigin = (origin, requestHost) => {
     if (!origin) return true;

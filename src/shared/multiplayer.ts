@@ -1,4 +1,5 @@
 import type { CarSkinId, TrackThemeId } from '../game/types';
+import type { PlayerRole } from './roles';
 
 export interface AvatarOption {
   id: string;
@@ -180,6 +181,8 @@ export interface RoomPlayerView {
   finishTimeMs: number;
   finishOrder: number;
   disconnectedAt: number | null;
+  role?: PlayerRole;
+  nameTagColor?: string;
 }
 
 export interface RoomStateView {
@@ -242,6 +245,8 @@ export interface ServerRacerSnapshot {
   finishTimeMs: number;
   finishOrder: number;
   connected: boolean;
+  role?: PlayerRole;
+  nameTagColor?: string;
 }
 
 export interface RaceSnapshotMessage {
@@ -265,6 +270,8 @@ export interface MultiplayerStandingRow {
   totalLaps: number;
   finished: boolean;
   connected: boolean;
+  role?: PlayerRole;
+  nameTagColor?: string;
 }
 
 export interface MultiplayerRaceResultView {
@@ -290,6 +297,8 @@ export interface LeaderboardEntry {
   bestFinish: number;
   points: number;
   updatedAt: number;
+  role?: PlayerRole;
+  nameTagColor?: string;
 }
 
 export interface SocketResponse<T = unknown> {

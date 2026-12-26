@@ -24,6 +24,11 @@ import {
   RoomStateView,
 } from '../../shared/multiplayer';
 import {
+  formatTaggedName,
+  getRoleBadgeMeta,
+  type PlayerRole,
+} from '../../shared/roles';
+import {
   HazardType,
   HudTelemetry,
   PowerUpType,
@@ -47,6 +52,8 @@ interface RacerEntity {
   sprite: Phaser.GameObjects.Image;
   shieldRing?: Phaser.GameObjects.Arc;
   nameLabel?: Phaser.GameObjects.Text;
+  role?: PlayerRole;
+  nameTagColor?: string;
   physics: CarPhysicsState;
   stats: EffectiveCarStats;
   lap: number;
@@ -176,6 +183,7 @@ export class RaceScene extends Phaser.Scene {
     save: SaveData;
     serverTimeOffsetMs: number;
   } | null = null;
+  private localRole: PlayerRole = 'player';
 
   constructor(callbacks: RaceCallbacks) {
     super({ key: 'RaceScene' });
@@ -268,7 +276,8 @@ export class RaceScene extends Phaser.Scene {
     });
   }
 
-  public startRace(config: RaceConfig, save: SaveData): void {
+  public startRace(config: RaceConfig, save: SaveData, localRole: PlayerRole = 'player'): void {
+    this.localRole = localRole;
     if (!this.isCreated) {
       this.pendingStart = { config, save };
       return;
@@ -380,20 +389,24 @@ export class RaceScene extends Phaser.Scene {
       }
 
       if (entity.nameLabel) {
+        const displayRole = sr.role ?? entity.role;
+        const roleMeta = getRoleBadgeMeta(displayRole);
+        const tagged = formatTaggedName(entity.name, displayRole);
         const suffix = !sr.connected
           ? ' (OFFLINE)'
           : entity.raceState === 'FINISHED'
             ? ' · FINISHED'
             : '';
-        entity.nameLabel.setText(`${entity.name}${suffix}`);
+        entity.nameLabel.setText(`${tagged}${suffix}`);
         entity.nameLabel.setColor(
           entity.raceState === 'FINISHED'
             ? '#4ADE80'
             : !sr.connected
               ? '#94A3B8'
-              : entity.isPlayer
-                ? '#FACC15'
-                : '#F8FAFC'
+              : sr.nameTagColor ||
+                entity.nameTagColor ||
+                roleMeta?.defaultNameColor ||
+                (entity.isPlayer ? '#FACC15' : '#F8FAFC')
         );
       }
     }
@@ -830,14 +843,35 @@ export class RaceScene extends Phaser.Scene {
     }
   }
 
-  private createNameLabel(x: number, y: number, label: string, isPlayer: boolean): Phaser.GameObjects.Text {
+  private createNameLabel(
+    x: number,
+    y: number,
+    label: string,
+    isPlayer: boolean,
+    role?: PlayerRole,
+    customColor?: string
+  ): Phaser.GameObjects.Text {
+    const meta = getRoleBadgeMeta(role);
+    const tagged = formatTaggedName(label, role);
+    const color =
+      customColor && /^#[0-9A-Fa-f]{6}$/.test(customColor)
+        ? customColor
+        : meta?.defaultNameColor ?? (isPlayer ? '#FACC15' : '#F8FAFC');
+    const bg =
+      role === 'owner'
+        ? 'rgba(124, 45, 18, 0.90)'
+        : role === 'yt'
+          ? 'rgba(153, 27, 27, 0.90)'
+          : role === 'admin'
+            ? 'rgba(12, 74, 110, 0.90)'
+            : 'rgba(7, 11, 20, 0.78)';
     return this.add
-      .text(x, y - 34, label, {
+      .text(x, y - 34, tagged, {
         fontFamily: '"Chakra Petch", sans-serif',
-        fontSize: '13px',
+        fontSize: meta ? '13.5px' : '13px',
         fontStyle: 'bold',
-        color: isPlayer ? '#FACC15' : '#F8FAFC',
-        backgroundColor: 'rgba(7, 11, 20, 0.78)',
+        color,
+        backgroundColor: bg,
         padding: { x: 6, y: 2 },
       })
       .setOrigin(0.5, 1)
@@ -863,12 +897,26 @@ export class RaceScene extends Phaser.Scene {
 
         const carSpec = getCarById(p.carId);
         const texKey = `car_tex_mp_${idx}`;
-        registerCarTexture(this, texKey, carSpec.shape, p.carColor, carSpec.accentColor, p.carSkin);
+        const specialLivery: 'yt' | 'owner' | undefined =
+          carSpec.id === 'yt_creator_gt'
+            ? 'yt'
+            : p.role === 'owner'
+              ? 'owner'
+              : undefined;
+        registerCarTexture(
+          this,
+          texKey,
+          carSpec.shape,
+          p.carColor,
+          carSpec.accentColor,
+          p.carSkin,
+          specialLivery
+        );
 
         const sprite = this.add.image(sx, sy, texKey).setDepth(5).setRotation(s.angle);
         const shieldRing = this.add.circle(sx, sy, 28, 0x06b6d4, 0.22).setDepth(5).setVisible(false);
         shieldRing.setStrokeStyle(2.5, 0x22d3ee, 0.9);
-        const nameLabel = this.createNameLabel(sx, sy, p.displayName, isLocal);
+        const nameLabel = this.createNameLabel(sx, sy, p.displayName, isLocal, p.role, p.nameTagColor);
 
         const upgrades = isLocal ? this.saveData?.carUpgrades[carSpec.id] : undefined;
         const stats = computeEffectiveCarStats(carSpec, upgrades);
@@ -885,6 +933,8 @@ export class RaceScene extends Phaser.Scene {
           sprite,
           shieldRing,
           nameLabel,
+          role: p.role,
+          nameTagColor: p.nameTagColor,
           physics: {
             x: sx,
             y: sy,
@@ -970,7 +1020,21 @@ export class RaceScene extends Phaser.Scene {
       const skin = isPlayer ? playerSkin : isBoss ? 'flames' : 'racing_stripes';
 
       const texKey = `car_tex_${i}`;
-      registerCarTexture(this, texKey, carSpec.shape, color, carSpec.accentColor, skin);
+      const soloSpecialLivery: 'yt' | 'owner' | undefined =
+        carSpec.id === 'yt_creator_gt'
+          ? 'yt'
+          : isPlayer && this.localRole === 'owner'
+            ? 'owner'
+            : undefined;
+      registerCarTexture(
+        this,
+        texKey,
+        carSpec.shape,
+        color,
+        carSpec.accentColor,
+        skin,
+        soloSpecialLivery
+      );
 
       const sprite = this.add.image(sx, sy, texKey).setDepth(5).setRotation(s.angle);
       const shieldRing = this.add.circle(sx, sy, 28, 0x06b6d4, 0.22).setDepth(5).setVisible(false);
@@ -993,7 +1057,14 @@ export class RaceScene extends Phaser.Scene {
           : AI_NAMES[i % AI_NAMES.length];
 
       const nameLabel = !this.isAttract
-        ? this.createNameLabel(sx, sy, name, isPlayer)
+        ? this.createNameLabel(
+            sx,
+            sy,
+            name,
+            isPlayer,
+            isPlayer ? this.localRole : undefined,
+            isPlayer ? this.saveData?.profile?.nameTagColor : undefined
+          )
         : undefined;
 
       this.racers.push({
@@ -1008,6 +1079,8 @@ export class RaceScene extends Phaser.Scene {
         sprite,
         shieldRing,
         nameLabel,
+        role: isPlayer ? this.localRole : undefined,
+        nameTagColor: isPlayer ? this.saveData?.profile?.nameTagColor : undefined,
         physics: {
           x: sx,
           y: sy,
@@ -1220,7 +1293,7 @@ export class RaceScene extends Phaser.Scene {
         if (racer.nameLabel) {
           racer.nameLabel.setPosition(racer.physics.x, racer.physics.y - 34);
           if (!racer.nameLabel.text.includes('FINISHED')) {
-            racer.nameLabel.setText(`${racer.name} · FINISHED`);
+            racer.nameLabel.setText(`${formatTaggedName(racer.name, racer.role)} · FINISHED`);
             racer.nameLabel.setColor('#4ADE80');
           }
         }

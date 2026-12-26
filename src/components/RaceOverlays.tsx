@@ -15,6 +15,7 @@ import { RaceResult } from '../game/types';
 import { AvatarBadge } from './AvatarBadge';
 import { CoinSvg, TrophySvg } from './Icons';
 import { formatRaceTime } from './RaceHUD';
+import { RoleBadge } from './RoleBadge';
 
 function ConfettiCanvas() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -370,8 +371,14 @@ export function MultiplayerResultModal({
                   color={row.avatarColor}
                   size={place === 1 ? 'md' : 'sm'}
                 />
-                <div className="font-display font-bold text-sm text-white truncate max-w-full">
-                  {row.displayName}
+                <div className="flex items-center justify-center gap-1.5 flex-wrap max-w-full">
+                  <span
+                    className="font-display font-bold text-sm truncate max-w-full"
+                    style={{ color: row.nameTagColor || '#FFFFFF' }}
+                  >
+                    {row.displayName}
+                  </span>
+                  <RoleBadge role={row.role} size="xs" />
                 </div>
                 <div className="font-mono-num text-[11px] text-sky-300">
                   {row.finished ? formatRaceTime(row.finishTimeMs) : `${row.completedLaps}/${row.totalLaps} Laps`}
@@ -407,7 +414,13 @@ export function MultiplayerResultModal({
                     <td className="py-2 px-3">
                       <div className="flex items-center gap-2 min-w-0">
                         <AvatarBadge avatarId={row.avatarId} color={row.avatarColor} size="xs" />
-                        <span className="truncate max-w-[140px]">{row.displayName}</span>
+                        <span
+                          className="truncate max-w-[140px]"
+                          style={{ color: row.nameTagColor || undefined }}
+                        >
+                          {row.displayName}
+                        </span>
+                        <RoleBadge role={row.role} size="xs" />
                         {isMe && <span className="text-[10px] text-sky-300">(YOU)</span>}
                       </div>
                     </td>

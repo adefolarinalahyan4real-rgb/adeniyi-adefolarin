@@ -43,6 +43,19 @@ service cloud.firestore {
         && request.auth.uid == userId;
     }
 
+    function isOwnerEmail() {
+      return isVerifiedUser()
+        && request.auth.token.email == 'adefolarinalahyan4real@gmail.com';
+    }
+
+    function isStaff() {
+      return isOwnerEmail() || (
+        isVerifiedUser()
+        && exists(/databases/$(database)/documents/playerRoles/$(request.auth.uid))
+        && get(/databases/$(database)/documents/playerRoles/$(request.auth.uid)).data.role in ['admin', 'owner']
+      );
+    }
+
     function isBoundedStringList(arr, maxLen) {
       return arr is list
         && arr.size() <= maxLen
@@ -51,6 +64,34 @@ service cloud.firestore {
 
     function isNullableInt(val, minVal, maxVal) {
       return val == null || (val is number && val >= minVal && val <= maxVal);
+    }
+
+    function isValidOptionalRole(data) {
+      return !('role' in data) || data.role in ['player', 'yt', 'admin', 'owner'];
+    }
+
+    function isValidOptionalNameTagColor(data) {
+      return !('nameTagColor' in data) || (
+        data.nameTagColor is string
+        && data.nameTagColor.size() == 7
+        && data.nameTagColor.matches('^#[0-9A-Fa-f]{6}$')
+      );
+    }
+
+    function isAuthorizedClaimedRole(data) {
+      return !('role' in data)
+        || data.role == 'player'
+        || (data.role == 'owner' && isOwnerEmail())
+        || (
+          data.role in ['admin', 'yt']
+          && (
+            isOwnerEmail()
+            || (
+              exists(/databases/$(database)/documents/playerRoles/$(request.auth.uid))
+              && get(/databases/$(database)/documents/playerRoles/$(request.auth.uid)).data.role in ['admin', 'owner', data.role]
+            )
+          )
+        );
     }
 
     // --- Validation Blueprints (verbatim bounds from firebase-blueprint.json) ---
@@ -237,6 +278,91 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidPlayerRoleDoc(data, userId) {
+      return data.keys().hasAll([
+          'userId',
+          'displayName',
+          'role',
+          'nameTagColor',
+          'carColorOverride',
+          'ytChannelUrl',
+          'ytChannelName',
+          'ytVerified',
+          'grantedBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'userId',
+          'displayName',
+          'role',
+          'nameTagColor',
+          'carColorOverride',
+          'ytChannelUrl',
+          'ytChannelName',
+          'ytVerified',
+          'grantedBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128
+        && data.userId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.userId == userId
+        && data.displayName is string && data.displayName.size() >= 2 && data.displayName.size() <= 16
+        && data.displayName.matches('^[a-zA-Z0-9 _\\-.]+$')
+        && data.role in ['player', 'yt', 'admin', 'owner']
+        && data.nameTagColor is string && data.nameTagColor.size() == 7
+        && data.nameTagColor.matches('^#[0-9A-Fa-f]{6}$')
+        && data.carColorOverride is string
+        && (data.carColorOverride == '' || (data.carColorOverride.size() == 7 && data.carColorOverride.matches('^#[0-9A-Fa-f]{6}$')))
+        && data.ytChannelUrl is string && data.ytChannelUrl.size() <= 256
+        && data.ytChannelName is string && data.ytChannelName.size() <= 64
+        && data.ytVerified is bool
+        && data.grantedBy is string && data.grantedBy.size() <= 128
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidGameUpdate(data, updateId) {
+      return data.keys().hasAll([
+          'id',
+          'title',
+          'version',
+          'message',
+          'category',
+          'authorName',
+          'authorRole',
+          'authorUid',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'title',
+          'version',
+          'message',
+          'category',
+          'authorName',
+          'authorRole',
+          'authorUid',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.id is string && data.id.size() >= 1 && data.id.size() <= 64
+        && data.id.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.id == updateId
+        && data.title is string && data.title.size() >= 3 && data.title.size() <= 80
+        && data.version is string && data.version.size() >= 1 && data.version.size() <= 20
+        && data.message is string && data.message.size() >= 3 && data.message.size() <= 1000
+        && data.category in ['update', 'cars', 'multiplayer', 'fix', 'event']
+        && data.authorName is string && data.authorName.size() >= 2 && data.authorName.size() <= 16
+        && data.authorRole in ['owner', 'admin']
+        && data.authorUid is string && data.authorUid.size() >= 1 && data.authorUid.size() <= 128
+        && data.authorUid.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     function isValidMpResults(results) {
       return results == null || (
         results is map
@@ -401,6 +527,8 @@ service cloud.firestore {
           'finishTimeMs',
           'finishOrder',
           'lastSeq',
+          'role',
+          'nameTagColor',
           'createdAt',
           'updatedAt'
         ])
@@ -445,6 +573,8 @@ service cloud.firestore {
         && data.finishTimeMs is number && data.finishTimeMs >= 0 && data.finishTimeMs <= 3600000
         && data.finishOrder is number && data.finishOrder >= 0 && data.finishOrder <= 8
         && data.lastSeq is number && data.lastSeq >= -1 && data.lastSeq <= 10000000
+        && isValidOptionalRole(data)
+        && isValidOptionalNameTagColor(data)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -479,6 +609,8 @@ service cloud.firestore {
           'podiums',
           'bestFinish',
           'points',
+          'role',
+          'nameTagColor',
           'createdAt',
           'updatedAt'
         ])
@@ -500,6 +632,8 @@ service cloud.firestore {
         && data.podiums is number && data.podiums >= 0 && data.podiums <= 100000
         && data.bestFinish is number && data.bestFinish >= 1 && data.bestFinish <= 8
         && data.points is number && data.points >= 0 && data.points <= 10000000
+        && isValidOptionalRole(data)
+        && isValidOptionalNameTagColor(data)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -589,6 +723,93 @@ service cloud.firestore {
           && progressId == 'main'
           && exists(/databases/$(database)/documents/users/$(userId));
       }
+    }
+
+    // --- Collection: /playerRoles/{userId} (Zero-PII RBAC Directory & YT Requests) ---
+    match /playerRoles/{userId} {
+      allow get: if isVerifiedUser() && isValidId(userId);
+      allow list: if isVerifiedUser();
+
+      allow create: if isOwner(userId)
+        && isValidId(userId)
+        && isValidPlayerRoleDoc(incoming(), userId)
+        && (
+          (isOwnerEmail() && incoming().role == 'owner')
+          || (!isOwnerEmail() && incoming().role == 'player')
+        )
+        && incoming().ytVerified == false
+        && incoming().grantedBy == ''
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidPlayerRoleDoc(incoming(), userId)
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action 1: Verified Owner or Admin manages player ranks & YT verification
+          (
+            isStaff()
+            && (existing().role != 'owner' || isOwnerEmail())
+            && (
+              incoming().role in ['player', 'yt', 'admin']
+              || (incoming().role == 'owner' && isOwnerEmail() && userId == request.auth.uid)
+            )
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName',
+              'role',
+              'nameTagColor',
+              'carColorOverride',
+              'ytChannelUrl',
+              'ytChannelName',
+              'ytVerified',
+              'grantedBy',
+              'updatedAt'
+            ])
+          )
+          // Action 2: Player updates own display name, colorful tags/car, or submits YT URL request (cannot self-promote!)
+          || (
+            isOwner(userId)
+            && incoming().role == existing().role
+            && incoming().ytVerified == existing().ytVerified
+            && incoming().grantedBy == existing().grantedBy
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName',
+              'nameTagColor',
+              'carColorOverride',
+              'ytChannelUrl',
+              'ytChannelName',
+              'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if false;
+    }
+
+    // --- Collection: /gameUpdates/{updateId} (Public Patch Notes, Owner-Only Writes) ---
+    match /gameUpdates/{updateId} {
+      allow get: if isValidId(updateId);
+      allow list: if true;
+
+      allow create: if isOwnerEmail()
+        && isValidId(updateId)
+        && isValidGameUpdate(incoming(), updateId)
+        && incoming().authorUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isOwnerEmail()
+        && isValidId(updateId)
+        && isValidGameUpdate(incoming(), updateId)
+        && incoming().id == existing().id
+        && incoming().authorUid == existing().authorUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+
+      allow delete: if isOwnerEmail() && isValidId(updateId);
     }
 
     // --- Collection: /mpRooms/{roomCode} (Zero-PII Cloud Multiplayer Rooms) ---
@@ -696,6 +917,7 @@ service cloud.firestore {
           && isValidRoomCode(roomCode)
           && isValidId(seatId)
           && isValidMpPlayer(incoming(), roomCode, seatId)
+          && isAuthorizedClaimedRole(incoming())
           && incoming().ownerUid == request.auth.uid
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time
@@ -715,6 +937,7 @@ service cloud.firestore {
             // Action 1: Seat owner updates own profile, car, ready status, live position, or finish
             (
               existing().ownerUid == request.auth.uid
+              && isAuthorizedClaimedRole(incoming())
               && incoming().diff(existing()).affectedKeys().hasOnly([
                 'displayName',
                 'avatarId',
@@ -745,6 +968,8 @@ service cloud.firestore {
                 'finishTimeMs',
                 'finishOrder',
                 'lastSeq',
+                'role',
+                'nameTagColor',
                 'updatedAt'
               ])
             )
@@ -796,6 +1021,7 @@ service cloud.firestore {
       allow create: if isVerifiedUser()
         && isValidId(entryId)
         && isValidLeaderboardEntry(incoming(), entryId)
+        && isAuthorizedClaimedRole(incoming())
         && incoming().ownerUid == request.auth.uid
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
@@ -803,6 +1029,7 @@ service cloud.firestore {
       allow update: if isVerifiedUser()
         && isValidId(entryId)
         && isValidLeaderboardEntry(incoming(), entryId)
+        && isAuthorizedClaimedRole(incoming())
         && incoming().ownerUid == existing().ownerUid
         && incoming().playerId == existing().playerId
         && incoming().createdAt == existing().createdAt
@@ -818,6 +1045,8 @@ service cloud.firestore {
           'podiums',
           'bestFinish',
           'points',
+          'role',
+          'nameTagColor',
           'updatedAt'
         ]);
 

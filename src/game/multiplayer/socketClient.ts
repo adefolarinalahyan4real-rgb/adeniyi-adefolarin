@@ -10,6 +10,7 @@ import type {
   SocketResponse,
 } from '../../shared/multiplayer';
 import type { CarSkinId } from '../types';
+import type { PlayerRole } from '../../shared/roles';
 import { firestoreMultiplayer } from './firestoreMultiplayer';
 
 export type ConnectionStatus = 'disconnected' | 'connecting' | 'connected' | 'reconnecting';
@@ -23,6 +24,8 @@ export interface ClientProfilePayload {
   carId: string;
   carColor: string;
   carSkin: CarSkinId;
+  role?: PlayerRole;
+  nameTagColor?: string;
 }
 
 export interface MultiplayerEvents {

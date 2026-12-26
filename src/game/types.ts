@@ -38,6 +38,7 @@ export interface CarSpec {
   accentColor: string;
   price: number;
   unlockWorld: number; // 1..10 (1 = available from start or purchasable immediately)
+  requiredRole?: 'yt' | 'admin' | 'owner';
   stats: {
     topSpeed: number;     // 1..100 display, mapped to px/s
     acceleration: number; // 1..100
@@ -228,6 +229,7 @@ export interface SaveData {
     hasChosenName: boolean;
     avatarId: string;
     avatarColor: string;
+    nameTagColor?: string;
   };
 }
 

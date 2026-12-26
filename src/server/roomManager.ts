@@ -7,6 +7,7 @@ import {
   type TrackGeometry,
 } from '../game/logic/physics';
 import type { CarSkinId, TrackThemeId } from '../game/types';
+import { type PlayerRole, sanitizeRole } from '../shared/roles';
 import {
   type ClientCarSyncPayload,
   type LeaderboardEntry,
@@ -38,6 +39,8 @@ export interface PlayerSessionData {
   carName: string;
   carColor: string;
   carSkin: CarSkinId;
+  role?: PlayerRole;
+  nameTagColor?: string;
 }
 
 interface InternalPlayer extends PlayerSessionData {
@@ -152,6 +155,8 @@ export class MultiplayerRoomManager {
         carName: car.name,
         carColor: sanitizeHexColor(raw.carColor, car.defaultColor),
         carSkin,
+        role: sanitizeRole(raw.role),
+        nameTagColor: sanitizeHexColor(raw.nameTagColor, '#F8FAFC'),
       },
     };
   }
@@ -189,6 +194,8 @@ export class MultiplayerRoomManager {
     player.displayName = session.displayName;
     player.avatarId = session.avatarId;
     player.avatarColor = session.avatarColor;
+    if (session.role) player.role = session.role;
+    if (session.nameTagColor) player.nameTagColor = session.nameTagColor;
     // Allow car customization while in lobby/waiting or finished
     if (room.status === 'waiting' || room.status === 'finished') {
       player.carId = session.carId;
@@ -416,6 +423,8 @@ export class MultiplayerRoomManager {
       existing.displayName = session.displayName;
       existing.avatarId = session.avatarId;
       existing.avatarColor = session.avatarColor;
+      if (session.role) existing.role = session.role;
+      if (session.nameTagColor) existing.nameTagColor = session.nameTagColor;
       if (room.status === 'waiting' || room.status === 'finished') {
         existing.carId = session.carId;
         existing.carName = session.carName;
@@ -950,6 +959,8 @@ export class MultiplayerRoomManager {
         totalLaps: room.settings.laps,
         finished: p.raceState === 'FINISHED',
         connected: p.connected,
+        role: p.role,
+        nameTagColor: p.nameTagColor,
       };
     });
 
@@ -988,6 +999,8 @@ export class MultiplayerRoomManager {
         prev.bestFinish = Math.min(prev.bestFinish, row.position);
         prev.points += earnedPts;
         prev.updatedAt = now;
+        prev.role = row.role;
+        prev.nameTagColor = row.nameTagColor;
       } else {
         this.leaderboard.set(row.playerId, {
           playerId: row.playerId,
@@ -1001,6 +1014,8 @@ export class MultiplayerRoomManager {
           bestFinish: row.position,
           points: earnedPts,
           updatedAt: now,
+          role: row.role,
+          nameTagColor: row.nameTagColor,
         });
       }
     }
@@ -1029,6 +1044,8 @@ export class MultiplayerRoomManager {
       finishTimeMs: p.finishTimeMs,
       finishOrder: p.finishOrder,
       connected: p.connected,
+      role: p.role,
+      nameTagColor: p.nameTagColor,
     }));
 
     return {
@@ -1061,6 +1078,8 @@ export class MultiplayerRoomManager {
         finishTimeMs: p.finishTimeMs,
         finishOrder: p.finishOrder,
         disconnectedAt: p.disconnectedAt,
+        role: p.role,
+        nameTagColor: p.nameTagColor,
       }));
 
     return {

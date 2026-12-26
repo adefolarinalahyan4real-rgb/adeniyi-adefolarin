@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Check, Cloud, LogOut, Palette, ShieldCheck, User, X } from 'lucide-react';
+import { Check, Cloud, LogOut, Palette, ShieldCheck, User, X, Youtube } from 'lucide-react';
 import {
   AVATAR_OPTIONS,
   MAX_NAME_LENGTH,
@@ -7,10 +7,15 @@ import {
   PROFILE_COLORS,
   sanitizePlayerName,
 } from '../shared/multiplayer';
+import {
+  COLORFUL_NAME_TAG_COLORS,
+  type PlayerRole,
+} from '../shared/roles';
 import { getCarById } from '../game/data/cars';
 import { renderCarPreviewDataUrl } from '../game/phaser/carTextures';
 import { SaveData } from '../game/types';
 import { AvatarBadge } from './AvatarBadge';
+import { RoleBadge } from './RoleBadge';
 
 function GoogleMark() {
   return (
@@ -27,14 +32,25 @@ interface ProfileModalProps {
   save: SaveData;
   isFirstVisit?: boolean;
   googleUserEmail?: string | null;
+  role?: PlayerRole;
+  isOwner?: boolean;
+  nameTagColor?: string;
+  ytChannelUrl?: string;
+  ytChannelName?: string;
+  ytVerified?: boolean;
+  hasNodeBackend?: boolean;
   authBusy?: boolean;
   authError?: string | null;
   onGoogleSignIn?: () => void;
   onGoogleSignOut?: () => void;
+  onCheckAndSubmitYt?: (
+    url: string
+  ) => Promise<{ ok: boolean; isYouTuber: boolean; needsManualReview?: boolean; message: string }>;
   onSaveProfile: (updates: {
     displayName: string;
     avatarId: string;
     avatarColor: string;
+    nameTagColor: string;
   }) => void;
   onClose?: () => void;
 }
@@ -43,27 +59,54 @@ export function ProfileModal({
   save,
   isFirstVisit = false,
   googleUserEmail = null,
+  role = 'player',
+  isOwner = false,
+  nameTagColor,
+  ytChannelUrl = '',
+  ytChannelName = '',
+  ytVerified = false,
+  hasNodeBackend = false,
   authBusy = false,
   authError = null,
   onGoogleSignIn,
   onGoogleSignOut,
+  onCheckAndSubmitYt,
   onSaveProfile,
   onClose,
 }: ProfileModalProps) {
+  const effectiveRole: PlayerRole = isOwner ? 'owner' : role;
   const [nameInput, setNameInput] = useState(
     isFirstVisit && !save.profile.hasChosenName ? '' : save.profile.displayName
   );
   const [avatarId, setAvatarId] = useState(save.profile.avatarId);
   const [avatarColor, setAvatarColor] = useState(save.profile.avatarColor);
+  const [selectedTagColor, setSelectedTagColor] = useState(
+    nameTagColor || save.profile.nameTagColor || (isOwner ? '#FACC15' : '#F8FAFC')
+  );
   const [error, setError] = useState<string | null>(null);
+
+  const [ytInput, setYtInput] = useState(ytChannelUrl);
+  const [ytBusy, setYtBusy] = useState(false);
+  const [ytStatus, setYtStatus] = useState<{ kind: 'ok' | 'info' | 'err'; text: string } | null>(
+    null
+  );
 
   const selectedCar = getCarById(save.selectedCarId);
   const carColor = save.carColors[selectedCar.id] ?? selectedCar.defaultColor;
   const carSkin = save.carSkins[selectedCar.id] ?? 'solid';
+  const specialLivery: 'yt' | 'owner' | undefined =
+    selectedCar.id === 'yt_creator_gt' ? 'yt' : isOwner ? 'owner' : undefined;
 
   const previewUrl = useMemo(
-    () => renderCarPreviewDataUrl(selectedCar.shape, carColor, selectedCar.accentColor, carSkin),
-    [selectedCar.shape, carColor, selectedCar.accentColor, carSkin]
+    () =>
+      renderCarPreviewDataUrl(
+        selectedCar.shape,
+        carColor,
+        selectedCar.accentColor,
+        carSkin,
+        specialLivery
+      ),
+    [selectedCar.shape, carColor, selectedCar.accentColor, carSkin, specialLivery]
   );
 
   const liveNameCheck = useMemo(() => sanitizePlayerName(nameInput), [nameInput]);
@@ -81,6 +124,7 @@ export function ProfileModal({
       displayName: check.name,
       avatarId,
       avatarColor,
+      nameTagColor: selectedTagColor,
     });
   };
 
@@ -92,7 +136,28 @@ export function ProfileModal({
       displayName: fallback,
       avatarId,
       avatarColor,
+      nameTagColor: selectedTagColor,
     });
+  };
+
+  const handleCheckYt = async () => {
+    if (!onCheckAndSubmitYt) return;
+    setYtStatus(null);
+    setYtBusy(true);
+    try {
+      const res = await onCheckAndSubmitYt(ytInput);
+      setYtStatus({
+        kind: res.isYouTuber ? 'ok' : res.ok ? 'info' : 'err',
+        text: res.message,
+      });
+    } catch (err) {
+      setYtStatus({
+        kind: 'err',
+        text: err instanceof Error ? err.message : 'Unable to check YouTube channel.',
+      });
+    } finally {
+      setYtBusy(false);
+    }
   };
 
   return (
@@ -102,7 +167,7 @@ export function ProfileModal({
       aria-modal="true"
       aria-labelledby="profile-modal-title"
     >
-      <div className="w-full max-w-2xl bg-[#0D1526] border border-sky-500/35 rounded-2xl shadow-[0_24px_80px_rgba(0,0,0,0.65)] overflow-hidden racing-panel-in">
+      <div className="w-full max-w-2xl max-h-[94vh] overflow-y-auto arcade-scroll bg-[#0D1526] border border-sky-500/35 rounded-2xl shadow-[0_24px_80px_rgba(0,0,0,0.65)] racing-panel-in">
         {/* Header */}
         <div className="flex items-center justify-between gap-4 px-5 py-4 border-b border-slate-800 bg-gradient-to-r from-sky-500/15 via-transparent to-orange-500/10">
           <div className="flex items-center gap-3 min-w-0">
@@ -205,8 +270,14 @@ export function ProfileModal({
                 <div className="text-[11px] font-semibold uppercase tracking-wider text-sky-400">
                   Live Racer Tag
                 </div>
-                <div className="font-display text-xl font-bold text-white leading-tight">
-                  {previewLabel}
+                <div className="flex items-center gap-2 flex-wrap">
+                  <div
+                    className="font-display text-xl font-bold leading-tight"
+                    style={{ color: selectedTagColor }}
+                  >
+                    {previewLabel}
+                  </div>
+                  <RoleBadge role={effectiveRole} size="sm" />
                 </div>
                 <div className="text-xs text-slate-400 font-mono-num flex items-center gap-1.5 mt-0.5">
                   <ShieldCheck className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
@@ -217,9 +288,11 @@ export function ProfileModal({
 
             <div className="relative flex flex-col items-center justify-center px-6 py-2">
               <span
-                className="mb-1.5 px-2.5 py-0.5 rounded bg-slate-950/90 border border-yellow-400/70 text-[11px] font-display font-bold text-yellow-300 shadow"
+                className="mb-1.5 px-2.5 py-0.5 rounded bg-slate-950/90 border border-slate-600/80 text-[11px] font-display font-bold shadow inline-flex items-center gap-1.5"
+                style={{ color: selectedTagColor, borderColor: selectedTagColor }}
               >
-                {previewLabel}
+                <RoleBadge role={effectiveRole} size="xs" />
+                <span>{previewLabel}</span>
               </span>
               <img
                 src={previewUrl}
@@ -300,7 +373,7 @@ export function ProfileModal({
           <div>
             <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-slate-200 mb-2">
               <Palette className="w-3.5 h-3.5 text-orange-400" />
-              Profile Colour
+              Avatar Badge Colour
             </div>
             <div className="flex flex-wrap gap-2">
               {PROFILE_COLORS.map((hex) => {
@@ -320,6 +393,119 @@ export function ProfileModal({
               })}
             </div>
           </div>
+
+          {/* Colorful Name Tag Colour Picker */}
+          <div>
+            <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-slate-200 mb-2">
+              <Palette className="w-3.5 h-3.5 text-pink-400" />
+              Name Tag Colour (Shown Above Car)
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {COLORFUL_NAME_TAG_COLORS.map((item) => {
+                const active = selectedTagColor.toUpperCase() === item.hex.toUpperCase();
+                return (
+                  <button
+                    key={item.hex}
+                    type="button"
+                    title={item.label}
+                    aria-label={`Select name tag color ${item.label}`}
+                    onClick={() => setSelectedTagColor(item.hex)}
+                    className={`px-2.5 py-1 rounded-lg border text-[11px] font-bold cursor-pointer transition-transform flex items-center gap-1.5 ${
+                      active
+                        ? 'bg-slate-800 border-white scale-105 text-white'
+                        : 'bg-[#070B14] border-slate-700 text-slate-300 hover:border-slate-500'
+                    }`}
+                  >
+                    <span
+                      className="w-3 h-3 rounded-full border border-white/40 shrink-0"
+                      style={{ backgroundColor: item.hex }}
+                    />
+                    <span>{item.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* YouTube Creator Rank Verification */}
+          {!isFirstVisit && (
+            <div className="rounded-xl bg-[#070B14] border border-rose-500/35 p-4 flex flex-col gap-2.5">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div className="flex items-center gap-2 font-display font-bold text-sm text-white">
+                  <Youtube className="w-4 h-4 text-red-500" />
+                  <span>YouTube Creator Rank (YT)</span>
+                  <RoleBadge role="yt" size="xs" />
+                </div>
+                {ytVerified && (
+                  <span className="text-[11px] font-bold text-emerald-400">
+                    ✓ Verified Creator{ytChannelName ? `: ${ytChannelName}` : ''}
+                  </span>
+                )}
+              </div>
+              <p className="text-[11px] text-slate-400">
+                Enter your YouTube channel URL to check if you&apos;re a YouTuber and unlock the exclusive red &amp; white <strong className="text-rose-300">Creator YT-R</strong> car plus the <strong className="text-white">YT</strong> name tag.
+              </p>
+
+              {!googleUserEmail ? (
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                  <span className="text-xs text-amber-300 font-semibold">
+                    Sign in with Google to submit your channel URL.
+                  </span>
+                  {onGoogleSignIn && (
+                    <button
+                      type="button"
+                      disabled={authBusy}
+                      onClick={onGoogleSignIn}
+                      className="px-3 py-1.5 rounded-lg bg-white hover:bg-slate-100 text-slate-900 font-semibold text-xs flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <GoogleMark />
+                      Sign in with Google
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <>
+                  <div className="flex flex-col sm:flex-row gap-2">
+                    <input
+                      type="url"
+                      data-testid="yt-channel-url-input"
+                      value={ytInput}
+                      onChange={(e) => setYtInput(e.target.value)}
+                      placeholder="https://www.youtube.com/@YourChannel"
+                      className="flex-1 px-3 py-2 rounded-lg bg-[#0D1526] border border-slate-700 focus:border-red-500 focus:outline-none text-xs text-white placeholder:text-slate-500"
+                    />
+                    <button
+                      type="button"
+                      data-testid="yt-channel-check-button"
+                      disabled={ytBusy || !ytInput.trim()}
+                      onClick={() => void handleCheckYt()}
+                      className="px-4 py-2 rounded-lg bg-red-600 hover:bg-red-500 disabled:opacity-45 text-white font-display font-bold text-xs whitespace-nowrap cursor-pointer"
+                    >
+                      {ytBusy ? 'CHECKING...' : 'CHECK & SUBMIT'}
+                    </button>
+                  </div>
+                  {ytStatus && (
+                    <p
+                      className={`text-xs font-semibold ${
+                        ytStatus.kind === 'ok'
+                          ? 'text-emerald-400'
+                          : ytStatus.kind === 'err'
+                            ? 'text-rose-400'
+                            : 'text-amber-300'
+                      }`}
+                    >
+                      {ytStatus.text}
+                    </p>
+                  )}
+                  {!hasNodeBackend && !ytStatus && (
+                    <p className="text-[10px] text-slate-500">
+                      Format is checked immediately and sent to the Owner/Admin panel for quick approval.
+                    </p>
+                  )}
+                </>
+              )}
+            </div>
+          )}
 
           {/* Action Buttons */}
           <div className="flex flex-wrap items-center justify-end gap-2.5 pt-2 border-t border-slate-800">

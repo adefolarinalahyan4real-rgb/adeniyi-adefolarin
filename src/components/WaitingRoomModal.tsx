@@ -14,6 +14,7 @@ import type { RoomSettings, RoomStateView } from '../shared/multiplayer';
 import { getTrackById, TRACKS } from '../game/data/tracks';
 import type { TrackThemeId } from '../game/types';
 import { AvatarBadge } from './AvatarBadge';
+import { RoleBadge } from './RoleBadge';
 
 interface WaitingRoomModalProps {
   room: RoomStateView;
@@ -186,10 +187,14 @@ export function WaitingRoomModal({
                     <div className="flex items-center gap-3 min-w-0">
                       <AvatarBadge avatarId={p.avatarId} color={p.avatarColor} size="md" />
                       <div className="min-w-0">
-                        <div className="flex items-center gap-1.5">
-                          <span className="font-display font-bold text-sm sm:text-base text-white truncate">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span
+                            className="font-display font-bold text-sm sm:text-base truncate"
+                            style={{ color: p.nameTagColor || '#FFFFFF' }}
+                          >
                             {p.displayName}
                           </span>
+                          <RoleBadge role={p.role} size="xs" />
                           {isMe && (
                             <span className="text-[10px] font-bold text-yellow-300">(YOU)</span>
                           )}

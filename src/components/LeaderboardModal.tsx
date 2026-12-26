@@ -2,6 +2,7 @@ import { Award, RefreshCw, Trophy, WifiOff, X } from 'lucide-react';
 import type { LeaderboardEntry } from '../shared/multiplayer';
 import type { ConnectionStatus } from '../game/multiplayer/socketClient';
 import { AvatarBadge } from './AvatarBadge';
+import { RoleBadge } from './RoleBadge';
 
 interface LeaderboardModalProps {
   entries: LeaderboardEntry[];
@@ -123,10 +124,16 @@ export function LeaderboardModal({
                               color={entry.avatarColor}
                               size="sm"
                             />
-                            <span className="font-display font-bold text-white truncate max-w-[160px]">
-                              {entry.displayName}
+                            <span className="flex items-center gap-1.5 min-w-0">
+                              <span
+                                className="font-display font-bold truncate max-w-[160px]"
+                                style={{ color: entry.nameTagColor || '#FFFFFF' }}
+                              >
+                                {entry.displayName}
+                              </span>
+                              <RoleBadge role={entry.role} size="xs" />
                               {isMe && (
-                                <span className="ml-1.5 text-[10px] text-yellow-300">(YOU)</span>
+                                <span className="text-[10px] text-yellow-300">(YOU)</span>
                               )}
                             </span>
                           </div>

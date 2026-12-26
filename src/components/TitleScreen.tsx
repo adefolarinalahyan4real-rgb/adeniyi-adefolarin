@@ -3,8 +3,10 @@ import {
   Car,
   Gift,
   Globe,
+  Megaphone,
   Play,
   Settings,
+  Shield,
   ShoppingBag,
   Timer,
   Trophy,
@@ -15,11 +17,13 @@ import {
   WifiOff,
   Zap,
 } from 'lucide-react';
-import { getCarById } from '../game/data/cars';
+import { CARS, getCarById } from '../game/data/cars';
 import type { ConnectionStatus } from '../game/multiplayer/socketClient';
 import { SaveData } from '../game/types';
+import type { PlayerRole } from '../shared/roles';
 import { AvatarBadge } from './AvatarBadge';
 import { BrandLogoSvg, CoinSvg, TrophySvg } from './Icons';
+import { RoleBadge } from './RoleBadge';
 
 export type MenuModalId =
   | 'online'
@@ -32,6 +36,8 @@ export type MenuModalId =
   | 'garage'
   | 'shop'
   | 'achievements'
+  | 'updates'
+  | 'admin'
   | 'settings'
   | null;
 
@@ -40,6 +46,10 @@ interface TitleScreenProps {
   dailyAvailable: boolean;
   connectionStatus: ConnectionStatus;
   googleUserEmail?: string | null;
+  role?: PlayerRole;
+  isOwner?: boolean;
+  nameTagColor?: string;
+  updatesCount?: number;
   authBusy?: boolean;
   onGoogleSignIn?: () => void;
   onPlayOnline: () => void;
@@ -53,6 +63,10 @@ export function TitleScreen({
   dailyAvailable,
   connectionStatus,
   googleUserEmail = null,
+  role = 'player',
+  isOwner = false,
+  nameTagColor,
+  updatesCount = 0,
   authBusy = false,
   onGoogleSignIn,
   onPlayOnline,
@@ -79,8 +93,14 @@ export function TitleScreen({
               size="sm"
             />
             <div className="leading-tight">
-              <div className="font-display font-bold text-sm text-white max-w-[130px] truncate">
-                {save.profile.displayName}
+              <div className="flex items-center gap-1.5">
+                <span
+                  className="font-display font-bold text-sm max-w-[130px] truncate"
+                  style={{ color: nameTagColor || '#FFFFFF' }}
+                >
+                  {save.profile.displayName}
+                </span>
+                <RoleBadge role={isOwner ? 'owner' : role} size="xs" />
               </div>
               <div
                 className={`text-[10px] font-semibold ${
@@ -112,7 +132,7 @@ export function TitleScreen({
 
           <div className="flex items-center gap-1.5 bg-[#0D1526]/90 border border-slate-700/90 px-3 py-2 rounded-xl font-mono-num text-sm font-bold text-yellow-300">
             <CoinSvg className="w-4 h-4" />
-            <span>{save.coins.toLocaleString()}</span>
+            <span>{isOwner ? '∞' : save.coins.toLocaleString()}</span>
           </div>
 
           <div className="flex items-center gap-1.5 bg-[#0D1526]/90 border border-slate-700/90 px-3 py-2 rounded-xl font-mono-num text-sm font-bold text-white">
@@ -244,7 +264,9 @@ export function TitleScreen({
           >
             <Car className="w-5 h-5 text-sky-400" />
             <span className="font-display font-bold text-sm text-white">GARAGE</span>
-            <span className="text-xs text-slate-400">{save.purchasedCars.length}/15 Cars Owned</span>
+            <span className="text-xs text-slate-400">
+              {isOwner ? `ALL ${CARS.length} Unlocked` : `${save.purchasedCars.length}/${CARS.length} Cars Owned`}
+            </span>
           </button>
 
           <button
@@ -266,7 +288,10 @@ export function TitleScreen({
           >
             <User className="w-5 h-5 text-cyan-400" />
             <span className="font-display font-bold text-sm text-white">PROFILE</span>
-            <span className="text-xs text-slate-400 truncate">{save.profile.displayName}</span>
+            <span className="text-xs text-slate-400 flex items-center gap-1 min-w-0">
+              <span className="truncate">{save.profile.displayName}</span>
+              <RoleBadge role={isOwner ? 'owner' : role} size="xs" />
+            </span>
           </button>
         </div>
 
@@ -304,6 +329,31 @@ export function TitleScreen({
             <Award className="w-3.5 h-3.5 text-sky-400" />
             Achievements
           </button>
+          <button
+            type="button"
+            data-testid="updates-log-button"
+            onClick={() => onOpenModal('updates')}
+            className="px-3.5 py-2 rounded-xl bg-[#0D1526]/90 hover:bg-slate-800 border border-yellow-500/40 hover:border-yellow-400 text-xs font-semibold text-yellow-200 flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap"
+          >
+            <Megaphone className="w-3.5 h-3.5 text-yellow-400" />
+            Updates Log
+            {updatesCount > 0 && (
+              <span className="text-[10px] font-mono-num font-bold bg-yellow-400 text-slate-950 px-1.5 py-[1px] rounded">
+                {updatesCount}
+              </span>
+            )}
+          </button>
+          {(isOwner || role === 'admin') && (
+            <button
+              type="button"
+              data-testid="admin-panel-button"
+              onClick={() => onOpenModal('admin')}
+              className="px-3.5 py-2 rounded-xl bg-gradient-to-r from-sky-500/25 to-purple-500/25 hover:from-sky-500/35 hover:to-purple-500/35 border border-sky-400/50 text-xs font-bold text-white flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap"
+            >
+              <Shield className="w-3.5 h-3.5 text-yellow-300" />
+              {isOwner ? 'Owner Panel' : 'Admin Panel'}
+            </button>
+          )}
           <button
             type="button"
             onClick={() => onOpenModal('settings')}
