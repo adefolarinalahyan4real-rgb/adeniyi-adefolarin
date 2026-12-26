@@ -10,8 +10,10 @@ import type {
   SocketResponse,
 } from '../../shared/multiplayer';
 import type { CarSkinId } from '../types';
+import { firestoreMultiplayer } from './firestoreMultiplayer';
 
 export type ConnectionStatus = 'disconnected' | 'connecting' | 'connected' | 'reconnecting';
+export type MultiplayerTransportMode = 'probing' | 'socket' | 'firebase';
 
 export interface ClientProfilePayload {
   playerId: string;
@@ -26,6 +28,7 @@ export interface ClientProfilePayload {
 export interface MultiplayerEvents {
   onStatusChange?: (status: ConnectionStatus) => void;
   onErrorChange?: (error: string | null) => void;
+  onTransportChange?: (mode: MultiplayerTransportMode) => void;
   onRoomState?: (room: RoomStateView) => void;
   onPublicRooms?: (rooms: PublicRoomSummary[]) => void;
   onRaceCountdown?: (payload: { room: RoomStateView; serverTime: number }) => void;
@@ -36,6 +39,11 @@ export interface MultiplayerEvents {
 
 class MultiplayerSocketClient {
   private socket: Socket | null = null;
+  private mode: MultiplayerTransportMode = 'probing';
+  private resolvedMode: 'socket' | 'firebase' | null = null;
+  private probePromise: Promise<'socket' | 'firebase'> | null = null;
+  private firestoreUnsub: (() => void) | null = null;
+
   private status: ConnectionStatus = 'disconnected';
   private lastError: string | null = null;
   private latestProfile: ClientProfilePayload | null = null;
@@ -44,6 +52,10 @@ class MultiplayerSocketClient {
 
   public getStatus(): ConnectionStatus {
     return this.status;
+  }
+
+  public getTransportMode(): MultiplayerTransportMode {
+    return this.mode;
   }
 
   public getLastError(): string | null {
@@ -60,11 +72,20 @@ class MultiplayerSocketClient {
 
   public subscribe(listener: MultiplayerEvents): () => void {
     this.listeners.add(listener);
+    listener.onTransportChange?.(this.mode);
     listener.onStatusChange?.(this.status);
     listener.onErrorChange?.(this.lastError);
     return () => {
       this.listeners.delete(listener);
     };
+  }
+
+  private setMode(next: MultiplayerTransportMode): void {
+    if (this.mode === next) return;
+    this.mode = next;
+    for (const l of this.listeners) {
+      l.onTransportChange?.(next);
+    }
   }
 
   private setStatus(next: ConnectionStatus): void {
@@ -83,14 +104,97 @@ class MultiplayerSocketClient {
     }
   }
 
-  public connect(profile: ClientProfilePayload): void {
-    this.latestProfile = profile;
+  /**
+   * Probes GET /api/health ONCE before instantiating Socket.IO.
+   * - If the Node.js Express + Socket.IO server replies with JSON `{ ok: true }`, uses Socket.IO.
+   * - On static hosts (Vercel/Netlify/GitHub Pages) where `/api/health` returns 404 or HTML,
+   *   automatically switches to Firebase Cloud Multiplayer so zero `/socket.io` 404 errors occur.
+   */
+  public async detectTransport(): Promise<'socket' | 'firebase'> {
+    if (this.resolvedMode) return this.resolvedMode;
+    if (this.probePromise) return this.probePromise;
+
+    this.probePromise = (async (): Promise<'socket' | 'firebase'> => {
+      if (typeof window !== 'undefined') {
+        const params = new URLSearchParams(window.location.search);
+        if (params.get('mp') === 'cloud') {
+          this.resolvedMode = 'firebase';
+          this.setMode('firebase');
+          return 'firebase';
+        }
+      }
+
+      const controller = new AbortController();
+      const timeout = window.setTimeout(() => controller.abort(), 2500);
+      try {
+        const res = await fetch('/api/health', {
+          method: 'GET',
+          cache: 'no-store',
+          signal: controller.signal,
+          headers: { Accept: 'application/json' },
+        });
+        const contentType = res.headers.get('content-type') ?? '';
+        if (res.ok && contentType.includes('application/json')) {
+          const data = (await res.json()) as { ok?: boolean };
+          if (data && data.ok === true) {
+            this.resolvedMode = 'socket';
+            this.setMode('socket');
+            return 'socket';
+          }
+        }
+      } catch {
+        // Network error / abort / static host 404 -> use Firebase Cloud Multiplayer
+      } finally {
+        window.clearTimeout(timeout);
+      }
+
+      this.resolvedMode = 'firebase';
+      this.setMode('firebase');
+      return 'firebase';
+    })();
+
+    return this.probePromise;
+  }
+
+  private ensureFirestoreBridge(): void {
+    if (this.firestoreUnsub) return;
+    this.firestoreUnsub = firestoreMultiplayer.subscribe({
+      onStatusChange: (status) => {
+        if (this.resolvedMode === 'firebase') this.setStatus(status);
+      },
+      onErrorChange: (err) => {
+        if (this.resolvedMode === 'firebase') this.setLastError(err);
+      },
+      onRoomState: (room) => {
+        this.lastKnownRoomCode = room.code;
+        for (const l of this.listeners) l.onRoomState?.(room);
+      },
+      onPublicRooms: (rooms) => {
+        for (const l of this.listeners) l.onPublicRooms?.(rooms);
+      },
+      onRaceCountdown: (payload) => {
+        this.lastKnownRoomCode = payload.room.code;
+        for (const l of this.listeners) l.onRaceCountdown?.(payload);
+      },
+      onRaceSnapshot: (snapshot) => {
+        for (const l of this.listeners) l.onRaceSnapshot?.(snapshot);
+      },
+      onRaceResults: (results) => {
+        for (const l of this.listeners) l.onRaceResults?.(results);
+      },
+      onLeaderboardUpdated: (entries) => {
+        for (const l of this.listeners) l.onLeaderboardUpdated?.(entries);
+      },
+    });
+  }
+
+  private startSocketConnection(): void {
     if (this.socket) {
       if (!this.socket.connected) {
         this.setStatus('reconnecting');
         this.socket.connect();
-      } else {
-        void this.sendHello(profile);
+      } else if (this.latestProfile) {
+        void this.sendHello(this.latestProfile);
       }
       return;
     }
@@ -126,7 +230,9 @@ class MultiplayerSocketClient {
     });
 
     socket.on('connect_error', (err) => {
-      const msg = err?.message ? `Unable to reach server (${err.message}).` : 'Unable to reach multiplayer server.';
+      const msg = err?.message
+        ? `Unable to reach server (${err.message}).`
+        : 'Unable to reach multiplayer server.';
       this.setLastError(msg);
       this.setStatus(socket.active ? 'reconnecting' : 'disconnected');
     });
@@ -164,15 +270,50 @@ class MultiplayerSocketClient {
     this.socket = socket;
   }
 
+  public connect(profile: ClientProfilePayload): void {
+    this.latestProfile = profile;
+
+    if (this.resolvedMode === 'socket') {
+      this.startSocketConnection();
+      return;
+    }
+
+    if (this.resolvedMode === 'firebase') {
+      this.ensureFirestoreBridge();
+      firestoreMultiplayer.activate(profile);
+      return;
+    }
+
+    this.setStatus('connecting');
+    this.setLastError(null);
+    void this.detectTransport().then((mode) => {
+      if (mode === 'socket') {
+        this.startSocketConnection();
+      } else {
+        this.ensureFirestoreBridge();
+        if (this.latestProfile) {
+          firestoreMultiplayer.activate(this.latestProfile);
+        }
+      }
+    });
+  }
+
   public disconnect(): void {
     this.socket?.disconnect();
     this.socket = null;
+    this.firestoreUnsub?.();
+    this.firestoreUnsub = null;
+    firestoreMultiplayer.disconnect();
     this.setLastError(null);
     this.setStatus('disconnected');
   }
 
   public updateProfile(profile: ClientProfilePayload): void {
     this.latestProfile = profile;
+    if (this.resolvedMode === 'firebase') {
+      void firestoreMultiplayer.updateProfile(profile);
+      return;
+    }
     if (this.socket?.connected) {
       void this.sendHello(profile);
     }
@@ -182,7 +323,7 @@ class MultiplayerSocketClient {
     if (this.socket?.connected) return Promise.resolve(true);
 
     if (!this.socket && this.latestProfile) {
-      this.connect(this.latestProfile);
+      this.startSocketConnection();
     } else if (this.socket && !this.socket.connected) {
       this.setStatus('reconnecting');
       this.socket.connect();
@@ -257,6 +398,22 @@ class MultiplayerSocketClient {
     }>
   > {
     this.latestProfile = profile;
+    const mode = await this.detectTransport();
+    if (mode === 'firebase') {
+      this.ensureFirestoreBridge();
+      firestoreMultiplayer.activate(profile);
+      const roomsRes = await firestoreMultiplayer.fetchPublicRooms();
+      return {
+        ok: true,
+        data: {
+          playerId: profile.playerId,
+          displayName: profile.displayName,
+          room: null,
+          publicRooms: roomsRes.data ?? [],
+        },
+      };
+    }
+
     const res = await this.emitWithAck<{
       playerId: string;
       displayName: string;
@@ -276,10 +433,20 @@ class MultiplayerSocketClient {
   }
 
   public async fetchPublicRooms(): Promise<SocketResponse<PublicRoomSummary[]>> {
+    const mode = await this.detectTransport();
+    if (mode === 'firebase') {
+      this.ensureFirestoreBridge();
+      return firestoreMultiplayer.fetchPublicRooms();
+    }
     return this.emitWithAck<PublicRoomSummary[]>('rooms:list', undefined, false);
   }
 
   public async fetchLeaderboard(): Promise<SocketResponse<LeaderboardEntry[]>> {
+    const mode = await this.detectTransport();
+    if (mode === 'firebase') {
+      this.ensureFirestoreBridge();
+      return firestoreMultiplayer.fetchLeaderboard();
+    }
     return this.emitWithAck<LeaderboardEntry[]>('leaderboard:get', undefined, true);
   }
 
@@ -288,6 +455,15 @@ class MultiplayerSocketClient {
     settings: Partial<RoomSettings>
   ): Promise<SocketResponse<RoomStateView>> {
     this.latestProfile = profile;
+    const mode = await this.detectTransport();
+    if (mode === 'firebase') {
+      this.ensureFirestoreBridge();
+      firestoreMultiplayer.activate(profile);
+      const res = await firestoreMultiplayer.createRoom(profile, settings);
+      if (res.ok && res.data) this.lastKnownRoomCode = res.data.code;
+      return res;
+    }
+
     const res = await this.emitWithAck<RoomStateView>('room:create', { profile, settings }, true);
     if (res.ok && res.data) {
       this.lastKnownRoomCode = res.data.code;
@@ -300,6 +476,15 @@ class MultiplayerSocketClient {
     code: string
   ): Promise<SocketResponse<{ room: RoomStateView; rejoined: boolean }>> {
     this.latestProfile = profile;
+    const mode = await this.detectTransport();
+    if (mode === 'firebase') {
+      this.ensureFirestoreBridge();
+      firestoreMultiplayer.activate(profile);
+      const res = await firestoreMultiplayer.joinRoom(profile, code);
+      if (res.ok && res.data) this.lastKnownRoomCode = res.data.room.code;
+      return res;
+    }
+
     const res = await this.emitWithAck<{ room: RoomStateView; rejoined: boolean }>(
       'room:join',
       { profile, code },
@@ -315,6 +500,15 @@ class MultiplayerSocketClient {
     profile: ClientProfilePayload
   ): Promise<SocketResponse<{ room: RoomStateView; matched: boolean }>> {
     this.latestProfile = profile;
+    const mode = await this.detectTransport();
+    if (mode === 'firebase') {
+      this.ensureFirestoreBridge();
+      firestoreMultiplayer.activate(profile);
+      const res = await firestoreMultiplayer.quickMatch(profile);
+      if (res.ok && res.data) this.lastKnownRoomCode = res.data.room.code;
+      return res;
+    }
+
     const res = await this.emitWithAck<{ room: RoomStateView; matched: boolean }>(
       'room:quick_match',
       { profile },
@@ -327,29 +521,52 @@ class MultiplayerSocketClient {
   }
 
   public async setReady(ready: boolean): Promise<SocketResponse<RoomStateView>> {
+    const mode = await this.detectTransport();
+    if (mode === 'firebase') {
+      return firestoreMultiplayer.setReady(ready);
+    }
     return this.emitWithAck<RoomStateView>('room:ready', { ready }, true);
   }
 
   public async updateRoomSettings(
     settings: Partial<RoomSettings>
   ): Promise<SocketResponse<RoomStateView>> {
+    const mode = await this.detectTransport();
+    if (mode === 'firebase') {
+      return firestoreMultiplayer.updateRoomSettings(settings);
+    }
     return this.emitWithAck<RoomStateView>('room:update_settings', settings, true);
   }
 
   public async startRace(): Promise<SocketResponse<RoomStateView>> {
+    const mode = await this.detectTransport();
+    if (mode === 'firebase') {
+      return firestoreMultiplayer.startRace();
+    }
     return this.emitWithAck<RoomStateView>('room:start', undefined, true);
   }
 
   public async returnToLobby(): Promise<SocketResponse<RoomStateView>> {
+    const mode = await this.detectTransport();
+    if (mode === 'firebase') {
+      return firestoreMultiplayer.returnToLobby();
+    }
     return this.emitWithAck<RoomStateView>('room:return_to_lobby', undefined, true);
   }
 
   public async leaveRoom(): Promise<SocketResponse<unknown>> {
     this.lastKnownRoomCode = null;
+    if (this.resolvedMode === 'firebase') {
+      return firestoreMultiplayer.leaveRoom();
+    }
     return this.emitWithAck('room:leave', undefined, false);
   }
 
   public emitCarState(payload: ClientCarSyncPayload): void {
+    if (this.resolvedMode === 'firebase') {
+      firestoreMultiplayer.emitCarState(payload);
+      return;
+    }
     if (!this.socket?.connected) return;
     this.socket.volatile.emit('race:state', payload);
   }

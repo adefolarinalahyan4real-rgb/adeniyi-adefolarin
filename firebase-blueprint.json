@@ -187,6 +187,303 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "MpRoom": {
+      "title": "MpRoom",
+      "description": "Cloud multiplayer race room enabling real-time lobbies and racing on static hosts like Vercel without a separate Node.js server. Contains zero PII.",
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "description": "6-character uppercase alphanumeric room code matching document ID.",
+          "minLength": 6,
+          "maxLength": 6,
+          "pattern": "^[A-Z0-9]{6}$"
+        },
+        "hostUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the current room host.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "hostPlayerId": {
+          "type": "string",
+          "description": "Per-tab seat ID of the current room host.",
+          "minLength": 6,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "hostName": {
+          "type": "string",
+          "description": "Sanitized display name of the host.",
+          "minLength": 2,
+          "maxLength": 16,
+          "pattern": "^[a-zA-Z0-9 _\\-.]+$"
+        },
+        "trackId": {
+          "type": "string",
+          "description": "Selected racing track ID.",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "laps": {
+          "type": "integer",
+          "description": "Number of race laps (1..5)."
+        },
+        "maxPlayers": {
+          "type": "integer",
+          "description": "Maximum allowed players in the room (2..8)."
+        },
+        "isPublic": {
+          "type": "boolean",
+          "description": "Whether the room appears in the public lobby list."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["waiting", "countdown", "racing", "finished"],
+          "description": "Lifecycle phase of the multiplayer room."
+        },
+        "playerCount": {
+          "type": "integer",
+          "description": "Current number of active seats in the room (0..8)."
+        },
+        "raceStartAtMs": {
+          "type": "integer",
+          "description": "Epoch ms when countdown ends and race starts (or null)."
+        },
+        "firstFinishAtMs": {
+          "type": "integer",
+          "description": "Epoch ms of first finisher (or null)."
+        },
+        "raceEndsAtMs": {
+          "type": "integer",
+          "description": "Epoch ms when grace window closes (or null)."
+        },
+        "results": {
+          "type": "object",
+          "description": "Finalized race standings snapshot (or null while not finished)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set on room creation (immutable)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp updated on room changes."
+        }
+      },
+      "required": [
+        "code",
+        "hostUid",
+        "hostPlayerId",
+        "hostName",
+        "trackId",
+        "laps",
+        "maxPlayers",
+        "isPublic",
+        "status",
+        "playerCount",
+        "raceStartAtMs",
+        "firstFinishAtMs",
+        "raceEndsAtMs",
+        "results",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "MpRoomPlayer": {
+      "title": "MpRoomPlayer",
+      "description": "Per-player seat and live racing telemetry inside a cloud multiplayer room. Strictly scoped to its parent room with zero PII.",
+      "type": "object",
+      "properties": {
+        "roomCode": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 6,
+          "pattern": "^[A-Z0-9]{6}$"
+        },
+        "playerId": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 16,
+          "pattern": "^[a-zA-Z0-9 _\\-.]+$"
+        },
+        "avatarId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "avatarColor": {
+          "type": "string",
+          "minLength": 7,
+          "maxLength": 7,
+          "pattern": "^#[0-9A-Fa-f]{6}$"
+        },
+        "carId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "carName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "carColor": {
+          "type": "string",
+          "minLength": 7,
+          "maxLength": 7,
+          "pattern": "^#[0-9A-Fa-f]{6}$"
+        },
+        "carSkin": {
+          "type": "string",
+          "enum": ["solid", "racing_stripes", "flames", "carbon", "neon_grid", "gold_chrome"]
+        },
+        "ready": { "type": "boolean" },
+        "connected": { "type": "boolean" },
+        "gridIndex": { "type": "integer" },
+        "x": { "type": "number" },
+        "y": { "type": "number" },
+        "vx": { "type": "number" },
+        "vy": { "type": "number" },
+        "angle": { "type": "number" },
+        "speed": { "type": "number" },
+        "isNitroActive": { "type": "boolean" },
+        "isDrifting": { "type": "boolean" },
+        "isSpinning": { "type": "boolean" },
+        "jumpTimer": { "type": "number" },
+        "shieldTimer": { "type": "number" },
+        "lap": { "type": "integer" },
+        "checkpointsCleared": { "type": "integer" },
+        "totalProgress": { "type": "number" },
+        "position": { "type": "integer" },
+        "raceState": { "type": "string", "enum": ["RACING", "FINISHED"] },
+        "finishTimeMs": { "type": "number" },
+        "finishOrder": { "type": "integer" },
+        "lastSeq": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "roomCode",
+        "playerId",
+        "ownerUid",
+        "displayName",
+        "avatarId",
+        "avatarColor",
+        "carId",
+        "carName",
+        "carColor",
+        "carSkin",
+        "ready",
+        "connected",
+        "gridIndex",
+        "x",
+        "y",
+        "vx",
+        "vy",
+        "angle",
+        "speed",
+        "isNitroActive",
+        "isDrifting",
+        "isSpinning",
+        "jumpTimer",
+        "shieldTimer",
+        "lap",
+        "checkpointsCleared",
+        "totalProgress",
+        "position",
+        "raceState",
+        "finishTimeMs",
+        "finishOrder",
+        "lastSeq",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "MpLeaderboardEntry": {
+      "title": "MpLeaderboardEntry",
+      "description": "Public online racing leaderboard entry (strictly display stats only, zero PII).",
+      "type": "object",
+      "properties": {
+        "playerId": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "isPublic": { "type": "boolean" },
+        "displayName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 16,
+          "pattern": "^[a-zA-Z0-9 _\\-.]+$"
+        },
+        "avatarId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "avatarColor": {
+          "type": "string",
+          "minLength": 7,
+          "maxLength": 7,
+          "pattern": "^#[0-9A-Fa-f]{6}$"
+        },
+        "lastCarName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "wins": { "type": "integer" },
+        "races": { "type": "integer" },
+        "podiums": { "type": "integer" },
+        "bestFinish": { "type": "integer" },
+        "points": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "playerId",
+        "ownerUid",
+        "isPublic",
+        "displayName",
+        "avatarId",
+        "avatarColor",
+        "lastCarName",
+        "wins",
+        "races",
+        "podiums",
+        "bestFinish",
+        "points",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -201,6 +498,24 @@
         "$ref": "#/entities/PlayerProgress"
       },
       "description": "Private owner-only cloud save document keyed as 'main', guarded by the parent UserProfile document."
+    },
+    "/mpRooms/{roomCode}": {
+      "schema": {
+        "$ref": "#/entities/MpRoom"
+      },
+      "description": "Real-time cloud multiplayer room keyed by 6-char uppercase code. Public waiting rooms are queryable; private rooms require exact code."
+    },
+    "/mpRooms/{roomCode}/players/{seatId}": {
+      "schema": {
+        "$ref": "#/entities/MpRoomPlayer"
+      },
+      "description": "Individual seat and live car telemetry subcollection guarded by its parent mpRooms document."
+    },
+    "/mpLeaderboard/{entryId}": {
+      "schema": {
+        "$ref": "#/entities/MpLeaderboardEntry"
+      },
+      "description": "Public online leaderboard stats with zero PII, writable only by the owning authenticated player."
     }
   }
 }

@@ -29,6 +29,7 @@ import {
   type ClientProfilePayload,
   type ConnectionStatus,
   multiplayerClient,
+  type MultiplayerTransportMode,
 } from './game/multiplayer/socketClient';
 import { PhaserCanvas, type RaceSceneApi } from './game/phaser/PhaserCanvas';
 import {
@@ -114,6 +115,7 @@ export default function App() {
 
   // Real Online Multiplayer State (per-tab seat ID avoids collisions across tabs/shared accounts)
   const [mpPlayerId] = useState<string>(() => getOrCreateTabPlayerId());
+  const [mpTransportMode, setMpTransportMode] = useState<MultiplayerTransportMode>('probing');
   const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>('disconnected');
   const [connectionError, setConnectionError] = useState<string | null>(null);
   const [publicRooms, setPublicRooms] = useState<PublicRoomSummary[]>([]);
@@ -275,6 +277,9 @@ export default function App() {
   // Subscribe to Socket.IO multiplayer events
   useEffect(() => {
     const unsubscribe = multiplayerClient.subscribe({
+      onTransportChange: (mode) => {
+        setMpTransportMode(mode);
+      },
       onStatusChange: (status) => {
         setConnectionStatus(status);
       },
@@ -375,12 +380,13 @@ export default function App() {
   const refreshLeaderboard = useCallback(async () => {
     ensureSocketConnected();
     setLeaderboardLoading(true);
+    const mode = await multiplayerClient.detectTransport();
     const res = await multiplayerClient.fetchLeaderboard();
     setLeaderboardLoading(false);
     if (res.ok && res.data) {
       setLeaderboard(res.data);
-    } else {
-      // Fallback HTTP fetch if socket is still handshaking
+    } else if (mode === 'socket') {
+      // Fallback HTTP fetch only when a Node.js backend is present
       try {
         const httpRes = await fetch('/api/multiplayer/leaderboard');
         if (httpRes.ok) {
@@ -395,11 +401,13 @@ export default function App() {
   }, [ensureSocketConnected]);
 
   const refreshPublicRooms = useCallback(async () => {
+    const mode = await multiplayerClient.detectTransport();
     const res = await multiplayerClient.fetchPublicRooms();
     if (res.ok && res.data) {
       setPublicRooms(res.data);
       return;
     }
+    if (mode !== 'socket') return;
     try {
       const httpRes = await fetch('/api/multiplayer/rooms');
       if (httpRes.ok) {
@@ -800,9 +808,17 @@ export default function App() {
       {gameState === 'title' && activeModal === 'online' && (!activeRoom || activeRoom.status !== 'waiting') && (
         <OnlineLobbyModal
           save={save}
+          transportMode={mpTransportMode}
           connectionStatus={connectionStatus}
           connectionError={connectionError}
           publicRooms={publicRooms}
+          googleUserEmail={googleUser?.email ?? null}
+          authBusy={authBusy}
+          authError={authError}
+          onGoogleSignIn={() => {
+            soundEngine.playUiClick();
+            void signInGoogle();
+          }}
           onClose={() => setActiveModal(null)}
           onEditProfile={() => setActiveModal('profile')}
           onRetryConnect={ensureSocketConnected}

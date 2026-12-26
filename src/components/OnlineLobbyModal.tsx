@@ -14,16 +14,21 @@ import {
 } from 'lucide-react';
 import type { PublicRoomSummary, RoomSettings } from '../shared/multiplayer';
 import { sanitizeRoomCode } from '../shared/multiplayer';
-import type { ConnectionStatus } from '../game/multiplayer/socketClient';
+import type { ConnectionStatus, MultiplayerTransportMode } from '../game/multiplayer/socketClient';
 import { getTrackById, TRACKS } from '../game/data/tracks';
 import { SaveData, TrackThemeId } from '../game/types';
 import { AvatarBadge } from './AvatarBadge';
 
 interface OnlineLobbyModalProps {
   save: SaveData;
+  transportMode?: MultiplayerTransportMode;
   connectionStatus: ConnectionStatus;
   connectionError?: string | null;
   publicRooms: PublicRoomSummary[];
+  googleUserEmail?: string | null;
+  authBusy?: boolean;
+  authError?: string | null;
+  onGoogleSignIn?: () => void;
   onClose: () => void;
   onEditProfile: () => void;
   onRetryConnect: () => void;
@@ -35,9 +40,14 @@ interface OnlineLobbyModalProps {
 
 export function OnlineLobbyModal({
   save,
+  transportMode = 'socket',
   connectionStatus,
   connectionError = null,
   publicRooms,
+  googleUserEmail = null,
+  authBusy = false,
+  authError = null,
+  onGoogleSignIn,
   onClose,
   onEditProfile,
   onRetryConnect,
@@ -55,6 +65,8 @@ export function OnlineLobbyModal({
   const [busyAction, setBusyAction] = useState<'create' | 'join' | 'quick' | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
+  const isCloudMode = transportMode === 'firebase';
+  const needsGoogleSignIn = isCloudMode && !googleUserEmail;
   const isConnected = connectionStatus === 'connected';
 
   const handleQuickMatch = async () => {
@@ -96,14 +108,19 @@ export function OnlineLobbyModal({
     if (!res.ok) setErrorMsg(res.error ?? 'Unable to join that room.');
   };
 
-  const statusMeta =
-    connectionStatus === 'connected'
+  const statusMeta = needsGoogleSignIn
+    ? {
+        icon: <Lock className="w-3.5 h-3.5 text-yellow-400" />,
+        label: 'Cloud · Sign In Required',
+        cls: 'text-yellow-300 bg-yellow-500/10 border-yellow-500/35',
+      }
+    : connectionStatus === 'connected'
       ? {
           icon: <Wifi className="w-3.5 h-3.5 text-emerald-400" />,
-          label: 'Connected',
+          label: isCloudMode ? 'Cloud Live' : 'Connected',
           cls: 'text-emerald-300 bg-emerald-500/10 border-emerald-500/30',
         }
-      : connectionStatus === 'connecting'
+      : connectionStatus === 'connecting' || transportMode === 'probing'
         ? {
             icon: <RefreshCw className="w-3.5 h-3.5 text-sky-400 animate-spin" />,
             label: 'Connecting...',
@@ -142,7 +159,7 @@ export function OnlineLobbyModal({
               {statusMeta.label}
             </span>
 
-            {!isConnected && (
+            {!isConnected && !needsGoogleSignIn && (
               <button
                 type="button"
                 onClick={onRetryConnect}
@@ -209,7 +226,38 @@ export function OnlineLobbyModal({
             </button>
           </div>
 
-          {(errorMsg || (!isConnected && connectionError)) && (
+          {needsGoogleSignIn && (
+            <div
+              data-testid="cloud-signin-banner"
+              className="rounded-xl bg-gradient-to-r from-amber-500/15 via-[#131C32] to-sky-500/15 border border-yellow-400/40 p-4 flex flex-wrap items-center justify-between gap-3"
+            >
+              <div>
+                <div className="font-display text-sm sm:text-base font-bold text-yellow-300 flex items-center gap-2">
+                  <Lock className="w-4 h-4" />
+                  Sign in with Google to Play Online
+                </div>
+                <p className="text-xs text-slate-300 mt-0.5">
+                  This hosted site uses Cloud Multiplayer. Sign in with Google to create rooms, join friends, and race live.
+                </p>
+                {authError && (
+                  <p className="text-xs text-rose-300 font-semibold mt-1">{authError}</p>
+                )}
+              </div>
+              {onGoogleSignIn && (
+                <button
+                  type="button"
+                  data-testid="cloud-google-signin-button"
+                  disabled={authBusy}
+                  onClick={onGoogleSignIn}
+                  className="px-5 py-2.5 rounded-xl bg-white hover:bg-slate-100 disabled:bg-slate-600 text-slate-900 font-display font-bold text-sm cursor-pointer disabled:cursor-not-allowed whitespace-nowrap shrink-0 transition-colors"
+                >
+                  {authBusy ? 'SIGNING IN...' : 'SIGN IN WITH GOOGLE'}
+                </button>
+              )}
+            </div>
+          )}
+
+          {(errorMsg || (!isConnected && !needsGoogleSignIn && connectionError)) && (
             <div
               role="alert"
               className="px-4 py-2.5 rounded-xl bg-rose-950/75 border border-rose-500/50 text-rose-200 text-xs font-semibold flex items-center justify-between gap-3"
